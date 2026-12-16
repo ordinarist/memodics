@@ -11,16 +11,19 @@ protocol Notifying {
     func notify(title: String, body: String)
 }
 
-/// Posts native macOS banners via UNUserNotificationCenter when they're actually
-/// available, and otherwise routes to a visible fallback.
+/// Routes user-facing messages to the right surface.
 ///
-/// Native notifications work for ad-hoc-signed builds, but only when the app is
-/// installed in an Applications folder and registered with LaunchServices; a
-/// copy launched from elsewhere (e.g. `build/` or `/tmp`) is refused with
-/// "Notifications are not allowed". Unbundled runs (`swift run`) can't use the
-/// notification center at all. When authorization is missing, status messages
-/// fall back to the HUD so the user always sees feedback (SPEC §24); review
-/// reminders (`notifyReviewDue`) never use the HUD and report `false` instead.
+/// Lookup status messages (`notify(title:body:)`, e.g. "No text selected",
+/// "Translation failed") always use the always-visible HUD: native banners can be
+/// silenced by Focus / Do Not Disturb and pile up in Notification Center, and this
+/// feedback must always be seen (SPEC §24).
+///
+/// Native notifications are used only for review reminders (`notifyReviewDue`),
+/// which never use the HUD and report `false` when notifications aren't allowed.
+/// They work for ad-hoc-signed builds, but only when the app is installed in an
+/// Applications folder and registered with LaunchServices; a copy launched from
+/// elsewhere (e.g. `build/` or `/tmp`) is refused with "Notifications are not
+/// allowed". Unbundled runs (`swift run`) can't use the notification center at all.
 /// Never throws to the caller.
 @MainActor
 final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate {
@@ -28,6 +31,9 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
     static let reviewCategory = "REVIEW_DUE"
     static let reviewNowAction = "REVIEW_NOW"
     static let laterAction = "LATER"
+    /// One fixed identifier, so a new reminder replaces the previous one in
+    /// Notification Center instead of piling up with stale counts.
+    static let reviewRequestIdentifier = "memodics.review-due"
 
     /// UNUserNotificationCenter.current() traps unless the process is a proper
     /// app bundle. Detect that up front and route around it when unbundled.
@@ -37,7 +43,7 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
     /// first authorization status has been read.
     private(set) var notificationsAllowed: Bool?
 
-    /// Visible surface used for status messages when native banners aren't available.
+    /// Always-visible surface (the HUD) used for every lookup status message.
     private let fallback: Notifying
     private let logger: Logging
 
@@ -90,15 +96,9 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
         }
     }
 
+    /// Lookup status message: always shown in the HUD, never as a native banner.
     func notify(title: String, body: String) {
-        guard isBundledApp, notificationsAllowed == true else {
-            fallback.notify(title: title, body: body)
-            return
-        }
-        post(title: title, body: body, category: nil) { [weak self] ok in
-            // Delivery failed after all: still show something visible.
-            if !ok { self?.fallback.notify(title: title, body: body) }
-        }
+        fallback.notify(title: title, body: body)
     }
 
     /// Posts the review-due reminder with "Review now" / "Later" actions. Returns
@@ -109,28 +109,22 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
             logger.info("Notifications: review reminder skipped (allowed=\(notificationsAllowed.map { "\($0)" } ?? "unknown"))")
             return false
         }
-        post(title: "Memodics", body: body, category: Self.reviewCategory) { _ in }
-        return true
-    }
-
-    private func post(title: String, body: String, category: String?,
-                      completion: @escaping @MainActor (Bool) -> Void) {
         let content = UNMutableNotificationContent()
-        content.title = title
+        content.title = "Memodics"
         content.body = body
-        if let category { content.categoryIdentifier = category }
-        let request = UNNotificationRequest(identifier: UUID().uuidString,
+        content.categoryIdentifier = Self.reviewCategory
+        let request = UNNotificationRequest(identifier: Self.reviewRequestIdentifier,
                                             content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { [weak self] error in
             Task { @MainActor in
                 if let error {
-                    self?.logger.error("Notifications: add(\(title)) failed: \(error)")
+                    self?.logger.error("Notifications: review reminder add failed: \(error)")
                 } else {
-                    self?.logger.info("Notifications: add(\(title)) ok")
+                    self?.logger.info("Notifications: review reminder add ok")
                 }
-                completion(error == nil)
             }
         }
+        return true
     }
 
     private static func describe(_ status: UNAuthorizationStatus) -> String {
@@ -165,8 +159,9 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
     }
 
     private func handle(action: String, category: String) {
-        // Only review reminders route to the review callbacks; a click on a
-        // status banner (no category) must not open the review window.
+        // Only review reminders route to the review callbacks; a click on any
+        // other notification (e.g. a status banner left in Notification Center
+        // by an older version) must not open the review window.
         guard category == Self.reviewCategory else {
             logger.info("Notifications: ignored action \(action) on non-review notification")
             return

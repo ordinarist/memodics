@@ -25,7 +25,8 @@ final class AppEnvironment {
         self.cache = CacheService(database: database)
         self.vocabulary = VocabularyService(database: database)
         self.history = LookupHistoryService(database: database)
-        self.review = ReviewService(database: database)
+        // Auto-updating, so the review day follows time-zone changes while the app runs.
+        self.review = ReviewService(database: database, calendar: .autoupdatingCurrent)
         self.pipeline = AppEnvironment.makePipeline(settings: settings, cache: cache,
                                                     vocabulary: vocabulary, history: history)
     }

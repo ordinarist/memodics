@@ -169,7 +169,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opens (or re-focuses) the review window. Also the entry point for review notifications.
     func openReview() {
-        guard let environment else { return }
+        guard let environment else {
+            logger.error("Review unavailable: database not open")
+            notifier.notify(title: "Review unavailable",
+                            body: "The Memodics database could not be opened.")
+            return
+        }
         if reviewWindow == nil {
             reviewWindow = ReviewWindowController(
                 environment: environment,
@@ -191,7 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: settings,
             counts: { [weak self] in self?.reviewCounts() },
             notifier: notifier,
-            isReviewWindowOpen: { [weak self] in self?.reviewWindow?.isOpen ?? false },
+            // Only a session still in progress counts: a finished screen left open must not
+            // silence reminders.
+            isReviewWindowOpen: { [weak self] in self?.reviewWindow?.isSessionInProgress ?? false },
             logger: logger)
         reminder = controller
         notifier.onReviewNow = { [weak self] in self?.openReview() }

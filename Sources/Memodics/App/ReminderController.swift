@@ -90,7 +90,7 @@ final class ReminderController {
         let windowOpen = isReviewWindowOpen()
         let should = ReminderPolicy.shouldRemind(
             now: now, cardsToReview: counts.total, reviewWindowOpen: windowOpen,
-            settings: reminderSettings, state: state, calendar: Calendar.current)
+            settings: reminderSettings, state: state, calendar: Calendar.autoupdatingCurrent)
         guard should else {
             logger.info("Reminders: not due (cards=\(counts.total), windowOpen=\(windowOpen))")
             return
@@ -100,7 +100,7 @@ final class ReminderController {
             state.recordSent(at: now)
             saveState(state)
             logger.info("Reminders: sent \"\(counts.reminderBody)\" "
-                        + "(\(state.sentAt.filter { Calendar.current.isDate($0, inSameDayAs: now) }.count) today)")
+                        + "(\(state.sentAt.filter { Calendar.autoupdatingCurrent.isDate($0, inSameDayAs: now) }.count) today)")
         } else {
             logger.info("Reminders: notification not delivered; not recorded")
         }

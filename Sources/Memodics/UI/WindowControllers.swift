@@ -72,13 +72,12 @@ private final class ReviewWindow: NSWindow {
     }
 }
 
-/// Hosts the review window. A session starts fresh each time the window is
-/// (re)opened; re-showing an already-open window just brings it to the front.
+/// Hosts the review window. Showing it starts a fresh session unless a session from the
+/// current review day is still in progress, in which case the window is just brought forward.
 @MainActor
 final class ReviewWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: ReviewViewModel
-    private let onSessionEnded: () -> Void
 
     init(environment: AppEnvironment,
          settings: SettingsStore,
@@ -89,15 +88,20 @@ final class ReviewWindowController: NSObject, NSWindowDelegate {
         self.model = ReviewViewModel(environment: environment, settings: settings,
                                      notificationsAllowed: notificationsAllowed,
                                      onOpenNotificationSettings: onOpenNotificationSettings,
+                                     onSessionEnded: onSessionEnded,
                                      logger: logger)
-        self.onSessionEnded = onSessionEnded
         super.init()
     }
 
     var isOpen: Bool { (window?.isVisible ?? false) || (window?.isMiniaturized ?? false) }
 
+    /// The window is open on a session that is still in progress today. A finished
+    /// ("Done for now") or stale session left open does not count, so it neither
+    /// suppresses reminders nor survives the next `show()`.
+    var isSessionInProgress: Bool { isOpen && model.isInProgress() }
+
     func show() {
-        if !isOpen { model.start() }
+        if !isSessionInProgress { model.start() }
         if window == nil {
             let view = ReviewView(model: model, onClose: { [weak self] in self?.window?.performClose(nil) })
             let hosting = NSHostingController(rootView: view)
@@ -115,6 +119,6 @@ final class ReviewWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if model.answeredCount > 0 { onSessionEnded() }
+        model.reportSessionEndIfNeeded()
     }
 }

@@ -79,10 +79,15 @@ final class SettingsStore: ObservableObject {
         self.targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? "Vietnamese"
         self.maxCharacters = defaults.object(forKey: Keys.maxCharacters) as? Int ?? 4000
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
-        self.reviewNewPerDay = defaults.object(forKey: Keys.reviewNewPerDay) as? Int ?? 10
+        // Stored values may be hand-edited (`defaults write`) and `didSet` doesn't run here, so
+        // clamp to what Settings can represent: an out-of-range hour would trap its Stepper range.
+        let newPerDay = defaults.object(forKey: Keys.reviewNewPerDay) as? Int ?? 10
+        self.reviewNewPerDay = min(max(newPerDay, 0), 50)
         self.reviewRemindersEnabled = defaults.object(forKey: Keys.reviewRemindersEnabled) as? Bool ?? true
-        self.reviewReminderStartHour = defaults.object(forKey: Keys.reviewReminderStartHour) as? Int ?? 9
-        self.reviewReminderEndHour = defaults.object(forKey: Keys.reviewReminderEndHour) as? Int ?? 22
+        let startHour = min(max(defaults.object(forKey: Keys.reviewReminderStartHour) as? Int ?? 9, 0), 22)
+        let endHour = defaults.object(forKey: Keys.reviewReminderEndHour) as? Int ?? 22
+        self.reviewReminderStartHour = startHour
+        self.reviewReminderEndHour = min(max(endHour, startHour + 1), 23)
     }
 
     /// Reminder configuration for `ReminderPolicy`.

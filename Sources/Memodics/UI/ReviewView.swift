@@ -51,9 +51,14 @@ final class ReviewViewModel: ObservableObject {
     private let settings: SettingsStore
     private let notificationsAllowed: () -> Bool?
     private let onOpenNotificationSettings: () -> Void
+    private let onSessionEnded: () -> Void
     private let logger: Logging
 
     private var engine: ReviewEngine?
+    private var sessionStartedAt: Date?
+    /// `answeredCount` when the session end was last reported, so closing the window after the
+    /// finished screen doesn't report the same session again.
+    private var answeredCountAtLastReport = 0
     private var hadCards = false
     private var shownAt = Date()
     private var firstActionMs: Int?
@@ -61,15 +66,33 @@ final class ReviewViewModel: ObservableObject {
     init(environment: AppEnvironment, settings: SettingsStore,
          notificationsAllowed: @escaping () -> Bool?,
          onOpenNotificationSettings: @escaping () -> Void,
+         onSessionEnded: @escaping () -> Void,
          logger: Logging) {
         self.environment = environment
         self.settings = settings
         self.notificationsAllowed = notificationsAllowed
         self.onOpenNotificationSettings = onOpenNotificationSettings
+        self.onSessionEnded = onSessionEnded
         self.logger = logger
     }
 
     var answeredCount: Int { engine?.session.answeredCount ?? 0 }
+
+    /// True while a session started in the current review day (04:00 rollover) has not
+    /// reached its finished screen. A finished or stale session is not "in progress".
+    func isInProgress(now: Date = Date()) -> Bool {
+        guard let sessionStartedAt, finished == nil else { return false }
+        return sessionStartedAt >= LeitnerSchedule.reviewDayStart(for: now, calendar: .autoupdatingCurrent)
+    }
+
+    /// Reports the session end (quiet period for reminders) when cards were answered since
+    /// the last report. Called on reaching the finished screen and when the window closes.
+    func reportSessionEndIfNeeded() {
+        let answered = answeredCount
+        guard answered > answeredCountAtLastReport else { return }
+        answeredCountAtLastReport = answered
+        onSessionEnded()
+    }
 
     // MARK: - Session
 
@@ -81,6 +104,8 @@ final class ReviewViewModel: ObservableObject {
         message = nil
         typedText = ""
         hadCards = false
+        sessionStartedAt = Date()
+        answeredCountAtLastReport = 0
         refreshNotificationStatus()
 
         let engine = environment.makeReviewEngine(newPerDay: settings.reviewNewPerDay)
@@ -155,6 +180,7 @@ final class ReviewViewModel: ObservableObject {
             }
         }
         finished = Finished(nothingQueued: !hadCards, nextDue: next, canLearnMore: canMore)
+        reportSessionEndIfNeeded()
     }
 
     /// `Next: 8 cards tomorrow` / `Next: 1 card on Dec 18`.
