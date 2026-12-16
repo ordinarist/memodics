@@ -84,3 +84,19 @@ public struct ReviewCounts: Equatable, Sendable {
         "\(total) card\(total == 1 ? "" : "s") to review · about \(estimatedMinutes) min"
     }
 }
+
+/// One real sentence the user met a word in, with the meaning that sentence's own
+/// cached analysis gave it (a polysemous word can differ per sentence).
+public struct ReviewContext: Equatable, Sendable {
+    public var surfaceForm: String
+    public var text: String?
+    public var sourceApplication: String?
+    public var contextualMeaning: String?
+
+    public init(surfaceForm: String, text: String?, sourceApplication: String?, contextualMeaning: String?) {
+        self.surfaceForm = surfaceForm
+        self.text = text
+        self.sourceApplication = sourceApplication
+        self.contextualMeaning = contextualMeaning
+    }
+}

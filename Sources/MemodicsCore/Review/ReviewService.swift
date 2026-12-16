@@ -80,6 +80,42 @@ public final class ReviewService {
         }.first
     }
 
+    // MARK: - Contexts
+
+    /// One context per occurrence, oldest first. Reads `sentence_cache` directly (not through
+    /// `CacheService.get`, which would bump `last_used_at`), so building cards has no side effects.
+    public func contexts(for item: VocabularyItem) throws -> [ReviewContext] {
+        let rows = try db.query("""
+            SELECT o.surface_form, o.context, l.source_application, l.normalized_text
+            FROM vocabulary_occurrence o
+            JOIN lookup l ON l.id = o.lookup_id
+            WHERE o.vocabulary_id = ?
+            ORDER BY o.created_at ASC, o.id ASC
+            """, [.int(item.id)]) {
+            (surface: $0.string(0), text: $0.stringOptional(1),
+             source: $0.stringOptional(2), normalized: $0.string(3))
+        }
+        return try rows.map { row in
+            ReviewContext(surfaceForm: row.surface, text: row.text, sourceApplication: row.source,
+                          contextualMeaning: try contextualMeaning(of: item, inNormalizedText: row.normalized))
+        }
+    }
+
+    /// Every other vocabulary row, any status — raw material for choice-mode distractors.
+    public func distractorPool(excluding vocabularyId: Int64) throws -> [VocabularyItem] {
+        try db.query("SELECT \(VocabularyService.columns) FROM vocabulary WHERE id != ? ORDER BY id ASC",
+                     [.int(vocabularyId)], map: VocabularyService.mapRow)
+    }
+
+    private func contextualMeaning(of item: VocabularyItem, inNormalizedText normalized: String) throws -> String? {
+        let hash = CacheKey.hash(ofNormalizedText: normalized)
+        guard let json = try db.query("SELECT analysis_json FROM sentence_cache WHERE text_hash = ?",
+                                      [.text(hash)], map: { $0.string(0) }).first else { return nil }
+        return AnalysisCodec.decode(json).first {
+            VocabularyService.canonicalLemma($0.lemma) == item.lemma && $0.type == item.type
+        }?.meaning
+    }
+
     // MARK: - Answers
 
     @discardableResult
