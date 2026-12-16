@@ -180,20 +180,32 @@ final class DatabaseTests: XCTestCase {
         let first = try Database(path: path)
         try first.execute("PRAGMA user_version = 3;")
         let withdrawId = try insertVocabulary(first, "withdraw")
+        try first.run("UPDATE vocabulary SET status = 'understood', lookup_count = 7 WHERE id = ?", [.int(withdrawId)])
         _ = try insertVocabulary(first, "value→meaning mapping")
         _ = try insertVocabulary(first, "café")
         let japaneseId = try insertVocabulary(first, "送信")
+        try first.run("UPDATE vocabulary SET status = 'understood' WHERE id = ?", [.int(japaneseId)])
         _ = try insertVocabulary(first, "공부")
+        // Latin lemmas the model gave to Japanese loanwords (F4).
+        let errorId = try insertVocabulary(first, "error")
+        let giftId = try insertVocabulary(first, "gift")
+        try first.run("UPDATE vocabulary SET lookup_count = 3 WHERE id = ?", [.int(giftId)])
+        let orphanId = try insertVocabulary(first, "orphan")
         let lookupId = try first.run("""
             INSERT INTO lookup (selected_text, normalized_text, source_application, context, translation, created_at)
             VALUES ('s', 's', 'app', 'c', 't', 0)
             """)
-        for vid in [withdrawId, japaneseId] {
+        func occurrence(_ vid: Int64, _ surface: String) throws {
             try first.run("""
                 INSERT INTO vocabulary_occurrence (vocabulary_id, lookup_id, surface_form, context, created_at)
-                VALUES (?, ?, 'f', 'c', 0)
-                """, [.int(vid), .int(lookupId)])
+                VALUES (?, ?, ?, 'c', 0)
+                """, [.int(vid), .int(lookupId), .text(surface)])
         }
+        try occurrence(withdrawId, "withdrew")
+        try occurrence(japaneseId, "送信")
+        try occurrence(errorId, "エラー")
+        try occurrence(giftId, "gift")
+        try occurrence(giftId, "ギフト")
         try first.run("""
             INSERT INTO review_card (vocabulary_id, box, due_at, introduced_at) VALUES (?, 1, 0, 0)
             """, [.int(japaneseId)])
@@ -205,9 +217,24 @@ final class DatabaseTests: XCTestCase {
         let reopened = try Database(path: path)
         XCTAssertEqual(reopened.schemaVersion, 4)
         XCTAssertEqual(Set(try reopened.query("SELECT lemma FROM vocabulary") { $0.string(0) }),
-                       ["withdraw", "value→meaning mapping", "café"])
-        XCTAssertEqual(try reopened.query("SELECT vocabulary_id FROM vocabulary_occurrence") { $0.intValue(0) },
-                       [Int(withdrawId)])
+                       ["withdraw", "value→meaning mapping", "café", "gift", "orphan"])
+        // A surviving row keeps its count and status (F6).
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT lookup_count FROM vocabulary WHERE lemma = 'withdraw'"), 7)
+        XCTAssertEqual(try reopened.query("SELECT status FROM vocabulary WHERE lemma = 'withdraw'") { $0.string(0) },
+                       ["understood"])
+        // Non-English rows are purged whatever their status (F2).
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM vocabulary WHERE lemma = '送信'"), 0)
+        // A Latin lemma whose only occurrence is non-English is deleted (F4).
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM vocabulary WHERE lemma = 'error'"), 0)
+        // A mixed word keeps only its English occurrence and its count (F4).
+        XCTAssertEqual(try reopened.query(
+            "SELECT surface_form FROM vocabulary_occurrence WHERE vocabulary_id = ?", [.int(giftId)]) { $0.string(0) },
+                       ["gift"])
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT lookup_count FROM vocabulary WHERE lemma = 'gift'"), 3)
+        // A row with no occurrences to begin with is kept.
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM vocabulary WHERE id = \(orphanId)"), 1)
+        XCTAssertEqual(Set(try reopened.query("SELECT surface_form FROM vocabulary_occurrence") { $0.string(0) }),
+                       ["withdrew", "gift"])
         XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM lookup"), 1)
         XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM review_card"), 0)
         XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM review_log"), 0)

@@ -151,15 +151,34 @@ public final class Database {
         }
     }
 
-    /// v4 is data-only: delete vocabulary whose lemma is not Latin script (SPEC §31).
-    /// Cascades remove their occurrences, review cards and review logs; lookups and the
-    /// sentence cache are untouched. Idempotent.
+    /// v4 is data-only (SPEC §31). In one transaction:
+    /// 1. delete occurrences whose surface form is not Latin script;
+    /// 2. delete vocabulary that had occurrences before step 1 and has none after it
+    ///    (it only ever came from non-English text; rows with no occurrences to begin
+    ///    with are kept);
+    /// 3. delete vocabulary whose lemma is not Latin script.
+    /// Cascades remove occurrences, review cards and review logs; `lookup_count` on
+    /// survivors, lookups and the sentence cache are untouched. Idempotent.
     private func purgeNonEnglishVocabulary() throws {
-        let rows = try query("SELECT id, lemma FROM vocabulary") { ($0.int(0), $0.string(1)) }
-        let doomed = rows.filter { !EnglishVocabulary.isLatinScript($0.1) }.map { $0.0 }
-        guard !doomed.isEmpty else { return }
+        let occurrences = try query("SELECT id, vocabulary_id, surface_form FROM vocabulary_occurrence") {
+            (id: $0.int(0), vocabularyId: $0.int(1), surface: $0.string(2))
+        }
+        let lemmas = try query("SELECT id, lemma FROM vocabulary") { ($0.int(0), $0.string(1)) }
+        let badOccurrences = occurrences.filter { !EnglishVocabulary.isLatinScript($0.surface) }
+        let withOccurrences = Set(occurrences.map { $0.vocabularyId })
+        let withEnglishOccurrence = Set(
+            occurrences.filter { EnglishVocabulary.isLatinScript($0.surface) }.map { $0.vocabularyId })
+        let onlyNonEnglish = withOccurrences.subtracting(withEnglishOccurrence)
+        let badLemmas = lemmas.filter { !EnglishVocabulary.isLatinScript($0.1) }.map { $0.0 }
+        guard !badOccurrences.isEmpty || !onlyNonEnglish.isEmpty || !badLemmas.isEmpty else { return }
         try transaction {
-            for id in doomed {
+            for occurrence in badOccurrences {
+                try run("DELETE FROM vocabulary_occurrence WHERE id = ?", [.int(occurrence.id)])
+            }
+            for id in onlyNonEnglish.sorted() {
+                try run("DELETE FROM vocabulary WHERE id = ?", [.int(id)])
+            }
+            for id in badLemmas {
                 try run("DELETE FROM vocabulary WHERE id = ?", [.int(id)])
             }
         }

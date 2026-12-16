@@ -17,6 +17,9 @@ public enum EnglishVocabulary {
 
     /// ≥1 letter, and every letter in the Latin ranges. Modifier letters, marks,
     /// digits, spaces, punctuation and symbols are ignored.
+    ///
+    /// Schema v4's one-time purge uses this predicate; changing it later does not
+    /// re-run v4.
     public static func isLatinScript(_ text: String) -> Bool {
         var sawLetter = false
         for scalar in text.unicodeScalars {
