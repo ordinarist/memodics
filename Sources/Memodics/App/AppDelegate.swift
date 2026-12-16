@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger: Logging = FileLogger(
         fileURL: FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Memodics/memodics.log"))
-    private let notifier: Notifying = UserNotifier(fallback: HUDNotifier())
+    private lazy var notifier = UserNotifier(fallback: HUDNotifier(), logger: logger)
 
     private var environment: AppEnvironment?
     private var selectionManager: SelectionManager!
@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotKey = HotKeyManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Create the notifier now so its delegate and action category are
+        // registered before any notification (or action click) can arrive.
+        _ = notifier
         // Database / services. If this fails the app still runs (menu bar only).
         do {
             environment = try AppEnvironment(settings: settings)

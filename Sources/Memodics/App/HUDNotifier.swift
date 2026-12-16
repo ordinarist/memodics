@@ -2,11 +2,12 @@ import AppKit
 
 /// Shows a brief, self-dismissing on-screen message panel near the menu bar.
 ///
-/// Used as the visible fallback when native notifications are unavailable —
-/// notably ad-hoc-signed local builds, which macOS forbids from posting User
-/// Notifications, so `UNUserNotificationCenter` silently drops every banner.
-/// This guarantees the user always sees lookup feedback (SPEC §24: detect the
-/// missing capability and surface status instead of faking it).
+/// Used as the visible fallback when native notifications aren't available
+/// (authorization missing or denied, or an unbundled `swift run`). Native
+/// notifications need the app installed in an Applications folder and
+/// registered with LaunchServices; ad-hoc signing alone is fine. This keeps
+/// lookup feedback visible (SPEC §24: surface the missing capability instead
+/// of faking it).
 @MainActor
 final class HUDNotifier: Notifying {
 
