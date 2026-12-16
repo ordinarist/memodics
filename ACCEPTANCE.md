@@ -109,8 +109,8 @@ Real-clipboard round-trip of all item types is implemented in `NSPasteboardAdapt
 ## Vocabulary Review (SPEC §30)
 
 Core rules are covered by automated tests. The two app-level rows (native
-notification, review window) have not been click-tested yet — see the manual
-scripts in the Task 11/12 notes.
+notification, review window) are implemented but not yet click-tested; the manual
+steps are listed under *Interactive verification steps → Vocabulary Review* below.
 
 | Criterion | Status | Evidence |
 |---|---|---|
@@ -121,8 +121,8 @@ scripts in the Task 11/12 notes.
 | Typed answers (exact, almost, wrong) | PASS | `AnswerCheckerTests`. |
 | Relearn once, learn-more, new-card limit | PASS | `ReviewSessionTests`, `ReviewEngineTests`. |
 | Reminder rules (cap, gap, hours, snooze, quiet after session) | PASS | `ReminderPolicyTests`. |
-| Notification banner + Review now / Later actions | READY | Manual check pending (see Task 11/12 manual scripts). Needs the app installed in an Applications folder. |
-| Review window flows (choice, typing, graduation, end screen) | READY | Manual check pending (see Task 11/12 manual scripts). |
+| Notification banner + Review now / Later actions | READY | Manual check pending (steps 10–12 below). Needs the app installed in an Applications folder. |
+| Review window flows (choice, typing, graduation, end screen) | READY | Manual check pending (steps 13–16 below). |
 
 ---
 
@@ -138,3 +138,38 @@ scripts in the Task 11/12 notes.
 8. Quit and relaunch → verify vocabulary, counts, cache, history all remain.
 9. Test clipboard fallback in an app without AX text (copy a value, confirm your
    clipboard is unchanged after a lookup).
+
+### Vocabulary Review (SPEC §30)
+
+Prerequisites: install the app in `/Applications` (a launch from `/tmp` or `build/`
+cannot post notifications), allow notifications for Memodics, and have at least one
+due card or unreviewed learning word. Log: `~/Library/Logs/Memodics/memodics.log`.
+`$DB` is `~/Library/Application Support/Memodics/memodics.sqlite`.
+
+10. Reminder banner: `defaults write com.memodics.app reviewReminderStartHour -int 0`,
+    same for `reviewReminderEndHour -int 23`, `defaults delete com.memodics.app reviewReminderState`,
+    then relaunch. Within ~60 s the log shows `Reminders: sent "N cards to review · about M min"`
+    and a banner "Memodics — N cards to review · about M min" appears with **Review now** / **Later**.
+11. Review now: click **Review now** (and, on a fresh banner, the banner body). The log shows
+    `action REVIEW_NOW` (or the default action) and the review window opens.
+12. Later: on a fresh banner click **Later**. The log shows `action LATER` then
+    `Reminders: snoozed until …`; later evaluations log `Reminders: not due` and nothing
+    posts for 1 h. (The reminder state is a binary blob in UserDefaults — verify via the log,
+    not `defaults read`.) Clean up with `defaults delete com.memodics.app reviewReminderStartHour reviewReminderEndHour reviewReminderState`.
+13. Menu entry and choice cards: save `sqlite3 $DB "SELECT id, lemma, lookup_count, last_seen_at, status FROM vocabulary" > /tmp/vocab-before.txt`.
+    The menu-bar menu shows **Review (N)…** (**Review…** at 0), and re-opening the app
+    (`open -a Memodics` / Spotlight) shows the same item. Open Review, press **1–4**: the
+    right option turns green (a wrong pick turns red), Return advances, **Don't know**
+    reveals the answer, Esc closes.
+14. Typing cards: `sqlite3 $DB "UPDATE review_card SET box=3, due_at=0 WHERE vocabulary_id=<id>"`,
+    reopen Review. The exact word is accepted; a synonym shows the answer with **Forgot**
+    preselected; a one-letter typo on a word of 5+ letters shows "Almost" with **Remembered**
+    preselected.
+15. Relearn and end screen: a forgotten card reappears once at the end. The last screen reads
+    "Done for now" with the next due count (or "Nothing to review right now"), plus
+    **Learn 10 more new words** while eligible words remain.
+16. Graduation and invariants: `sqlite3 $DB "UPDATE review_card SET box=5, due_at=0 WHERE vocabulary_id=<id>"`,
+    answer correctly. The prompt "Mark as understood?" appears; Return = **Keep reviewing**
+    (card stays in box 5); **Mark as understood** sets the word's status to `understood`.
+    Re-run the first query into `/tmp/vocab-after.txt` and `diff` against the before file: only
+    words you explicitly marked understood differ (lookup counts and last-seen are untouched).
