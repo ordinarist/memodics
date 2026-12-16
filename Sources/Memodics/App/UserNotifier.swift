@@ -160,10 +160,17 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
         didReceive response: UNNotificationResponse
     ) async {
         let action = response.actionIdentifier
-        await MainActor.run { self.handle(action: action) }
+        let category = response.notification.request.content.categoryIdentifier
+        await MainActor.run { self.handle(action: action, category: category) }
     }
 
-    private func handle(action: String) {
+    private func handle(action: String, category: String) {
+        // Only review reminders route to the review callbacks; a click on a
+        // status banner (no category) must not open the review window.
+        guard category == Self.reviewCategory else {
+            logger.info("Notifications: ignored action \(action) on non-review notification")
+            return
+        }
         switch action {
         case Self.reviewNowAction, UNNotificationDefaultActionIdentifier:
             logger.info("Notifications: action \(action) -> onReviewNow")
@@ -172,7 +179,6 @@ final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate 
             logger.info("Notifications: action \(action) -> onLater")
             onLater?()
         default:
-            // e.g. UNNotificationDismissActionIdentifier: nothing to do.
             logger.info("Notifications: ignored action \(action)")
         }
     }
