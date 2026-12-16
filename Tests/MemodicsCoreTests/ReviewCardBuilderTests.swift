@@ -188,20 +188,73 @@ final class ReviewCardBuilderTests: XCTestCase {
         XCTAssertEqual(c.acceptedAnswers, ["withdrew", "withdraw", "withdrawn"])
     }
 
-    func testChoiceSentenceFallsBackToLeadingTextWhenTermNotFound() {
+    func testChoiceWithoutLocatableTermShowsNoSentence() {
         let target = item(1, "take into account", .phrase, "cân nhắc")
         let long = String(repeating: "x", count: 350)
         let short = ReviewContext(surfaceForm: "took into account", text: "Take it into account.",
                                   sourceApplication: nil, contextualMeaning: nil)
         let c1 = ReviewCardBuilder.build(item: target, box: 1, reviewCount: 0, contexts: [short],
                                          distractorPool: pool, seed: 1)
-        XCTAssertEqual(c1.sentence, ReviewSentence(before: "Take it into account.", focus: "", after: ""))
+        XCTAssertEqual(c1.mode, .choice)
+        XCTAssertNil(c1.sentence)
         let c2 = ReviewCardBuilder.build(item: target, box: 1, reviewCount: 0,
                                          contexts: [ReviewContext(surfaceForm: "nope", text: long,
                                                                   sourceApplication: nil, contextualMeaning: nil)],
                                          distractorPool: pool, seed: 1)
-        XCTAssertEqual(c2.sentence, ReviewSentence(before: String(repeating: "x", count: 300) + "…",
-                                                   focus: "", after: ""))
+        XCTAssertEqual(c2.mode, .choice)
+        XCTAssertNil(c2.sentence)
+    }
+
+    func testSelfGradeWithoutLocatableTermShowsNoSentence() {
+        let target = item(1, "take into account", .phrase, "cân nhắc")
+        let ctx = ReviewContext(surfaceForm: "took into account", text: "Take it into account.",
+                                sourceApplication: nil, contextualMeaning: nil)
+        let c = ReviewCardBuilder.build(item: target, box: 2, reviewCount: 0, contexts: [ctx],
+                                        distractorPool: [], seed: 1)
+        XCTAssertEqual(c.mode, .selfGrade)
+        XCTAssertNil(c.sentence)
+    }
+
+    // MARK: Robustness
+
+    func testTypingBlanksEveryOccurrenceInExcerpt() {
+        let ctx = ReviewContext(surfaceForm: "phase out", text: "Phase out coal, then phase out gas.",
+                                sourceApplication: nil, contextualMeaning: nil)
+        let c = ReviewCardBuilder.build(item: phaseOut, box: 3, reviewCount: 0, contexts: [ctx],
+                                        distractorPool: [], seed: 1)
+        XCTAssertEqual(c.sentence, ReviewSentence(before: "", focus: "______", after: " coal, then ______ gas."))
+        XCTAssertEqual(c.hint, "loại bỏ dần · P… o…")
+
+        // Whole words only, both sides of the focus.
+        let bank = item(2, "bank", .word, "bờ")
+        let banks = ReviewContext(surfaceForm: "bank", text: "The BANK of the bank, by the banks of a bank.",
+                                  sourceApplication: nil, contextualMeaning: nil)
+        let b = ReviewCardBuilder.build(item: bank, box: 4, reviewCount: 0, contexts: [banks],
+                                        distractorPool: [], seed: 1)
+        XCTAssertEqual(b.sentence, ReviewSentence(before: "The ", focus: "______",
+                                                  after: " of the ______, by the banks of a ______."))
+    }
+
+    func testBlankContextualMeaningFallsBackToStoredMeaning() {
+        for blankMeaning in ["", "   ", "\n"] {
+            let ctx = ReviewContext(surfaceForm: "phase out", text: "The EU plans to phase out coal power plants by 2030.",
+                                    sourceApplication: "Safari", contextualMeaning: blankMeaning)
+            let choice = ReviewCardBuilder.build(item: phaseOut, box: 1, reviewCount: 0, contexts: [ctx],
+                                                 distractorPool: pool, seed: 3)
+            XCTAssertEqual(choice.meaning, "loại bỏ dần")
+            XCTAssertEqual(choice.choices[choice.correctChoiceIndex!], "loại bỏ dần")
+            XCTAssertFalse(choice.choices.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+
+            let typing = ReviewCardBuilder.build(item: phaseOut, box: 3, reviewCount: 0, contexts: [ctx],
+                                                 distractorPool: pool, seed: 3)
+            XCTAssertEqual(typing.hint, "loại bỏ dần · p… o…")
+        }
+    }
+
+    func testNegativeReviewCountDoesNotTrap() {
+        let c = ReviewCardBuilder.build(item: phaseOut, box: 3, reviewCount: -3, contexts: [euContext, euContext],
+                                        distractorPool: pool, seed: 1)
+        XCTAssertEqual(c.sentence?.focus, "______")
     }
 
     func testChoiceWithoutContextHasNoSentence() {

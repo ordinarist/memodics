@@ -1,8 +1,8 @@
 import Foundation
 
 /// A context sentence split around the term being reviewed. For typing cards
-/// `focus` is `ReviewCardBuilder.blank`; when the term could not be located
-/// `focus` and `after` are empty and `before` carries the leading text.
+/// `focus` and every other occurrence of the term are `ReviewCardBuilder.blank`.
+/// Cards whose term cannot be located in any context show no sentence at all.
 public struct ReviewSentence: Equatable, Sendable {
     public var before: String
     public var focus: String
@@ -73,8 +73,8 @@ public enum ReviewCardBuilder {
                              contexts: [ReviewContext], distractorPool: [VocabularyItem],
                              seed: UInt64) -> ReviewCardContent {
         let usable = contexts.filter { !($0.text ?? "").isEmpty }
-        let context = usable.isEmpty ? nil : usable[reviewCount % usable.count]
-        let meaning = context?.contextualMeaning ?? item.meaning
+        let context = usable.isEmpty ? nil : usable[max(0, reviewCount) % usable.count]
+        let meaning = nonBlank(context?.contextualMeaning) ?? item.meaning
         let accepted = acceptedAnswers(item: item, context: context, contexts: contexts)
 
         var content = ReviewCardContent(
@@ -87,7 +87,8 @@ public enum ReviewCardBuilder {
 
         if content.mode == .typing {
             content.sentence = located.map {
-                ReviewSentence(before: $0.before, focus: blank, after: $0.after)
+                ReviewSentence(before: blankingMatches(of: $0.focus, in: $0.before), focus: blank,
+                               after: blankingMatches(of: $0.focus, in: $0.after))
             }
             content.hint = hint(meaning: meaning, answer: located?.focus ?? item.lemma)
             return content
@@ -97,14 +98,14 @@ public enum ReviewCardBuilder {
                                 pool: distractorPool, count: distractorCount, seed: seed)
         guard wrong.count >= distractorCount else {
             content.mode = .selfGrade
-            content.sentence = choiceSentence(located: located, context: context)
+            content.sentence = located
             return content
         }
         var generator = SeededGenerator(seed: seed)
         let options = (wrong + [meaning]).shuffled(using: &generator)
         content.choices = options
         content.correctChoiceIndex = options.firstIndex(of: meaning)
-        content.sentence = choiceSentence(located: located, context: context)
+        content.sentence = located
         return content
     }
 
@@ -206,21 +207,31 @@ public enum ReviewCardBuilder {
         return nil
     }
 
-    private static func choiceSentence(located: ReviewSentence?,
-                                       context: ReviewContext?) -> ReviewSentence? {
-        if let located { return located }
-        guard let text = context?.text else { return nil }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lead = trimmed.count > maxExcerptLength ? String(trimmed.prefix(maxExcerptLength)) + "…" : trimmed
-        return ReviewSentence(before: lead, focus: "", after: "")
+    /// A missing or whitespace-only meaning counts as absent.
+    private static func nonBlank(_ text: String?) -> String? {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    /// Whole-word, case-insensitive matcher for `term`.
+    private static func wholeWordRegex(_ term: String) -> NSRegularExpression? {
+        let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: term) + "(?![\\p{L}\\p{N}])"
+        return try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
     }
 
     private static func firstMatch(of term: String, in text: String) -> Range<String.Index>? {
-        let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: term) + "(?![\\p{L}\\p{N}])"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+        guard let regex = wholeWordRegex(term),
               let result = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
         else { return nil }
         return Range(result.range, in: text)
+    }
+
+    /// `text` with every whole-word, case-insensitive occurrence of `term` replaced by `blank`,
+    /// so a typing card never shows its own answer elsewhere in the excerpt.
+    private static func blankingMatches(of term: String, in text: String) -> String {
+        guard !term.isEmpty, let regex = wholeWordRegex(term) else { return text }
+        return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                              withTemplate: NSRegularExpression.escapedTemplate(for: blank))
     }
 
     /// Centres a `maxLength` window on the focus, "…" where text was cut; spare

@@ -253,6 +253,31 @@ final class ReviewServiceTests: XCTestCase {
         XCTAssertEqual(try f.vocabulary.get(id: w.id)?.status, .understood)
     }
 
+    func testOutOfRangeCardRowsAreClampedWhenRead() throws {
+        let f = try ReviewFixture.make()
+        let w = try f.addWord("phase out", meaning: "loại bỏ dần")
+        let high = try f.addWord("step up", meaning: "tăng cường")
+        try f.db.run("""
+            INSERT INTO review_card (vocabulary_id, box, due_at, introduced_at, review_count, lapse_count)
+            VALUES (?, 0, 0, 0, -3, -2), (?, 9, 0, 0, 2, 0)
+            """, [.int(w.id), .int(high.id)])
+
+        let card = try XCTUnwrap(try f.review.card(vocabularyId: w.id))
+        XCTAssertEqual(card.box, 1)
+        XCTAssertEqual(card.reviewCount, 0)
+        XCTAssertEqual(card.lapseCount, 0)
+        XCTAssertEqual(try f.review.card(vocabularyId: high.id)?.box, 5)
+        XCTAssertEqual(try f.review.dueCards().map(\.box), [1, 5])
+
+        // The engine builds the card and records an answer without trapping.
+        let engine = ReviewEngine(review: f.review, vocabulary: f.vocabulary, newPerDay: 0)
+        try engine.start()
+        XCTAssertNotNil(try engine.currentCard())
+        let out = try engine.submit(result: .remembered, mode: .choice, autoGraded: true, responseMs: nil)
+        XCTAssertEqual(out.card.box, 2)
+        XCTAssertEqual(out.card.reviewCount, 1)
+    }
+
     func testMarkLearningOnLearningItemLeavesCardAlone() throws {
         let f = try ReviewFixture.make()
         let w = try f.addWord("phase out", meaning: "loại bỏ dần")

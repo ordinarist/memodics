@@ -188,8 +188,11 @@ public final class ReviewService {
     private static let qualifiedCardColumns =
         "c.vocabulary_id, c.box, c.due_at, c.introduced_at, c.last_reviewed_at, c.review_count, c.lapse_count"
 
+    /// Clamps out-of-range values (only reachable by editing the database by hand) so nothing
+    /// downstream can trap on them: box 1…5, counts ≥ 0 (SPEC §24).
     private static func mapCard(_ r: Row) -> ReviewCard {
-        ReviewCard(vocabularyId: r.int(0), box: r.intValue(1), dueAt: r.date(2), introducedAt: r.date(3),
-                   lastReviewedAt: r.dateOptional(4), reviewCount: r.intValue(5), lapseCount: r.intValue(6))
+        ReviewCard(vocabularyId: r.int(0), box: min(max(r.intValue(1), 1), LeitnerSchedule.maxBox), dueAt: r.date(2),
+                   introducedAt: r.date(3), lastReviewedAt: r.dateOptional(4),
+                   reviewCount: max(0, r.intValue(5)), lapseCount: max(0, r.intValue(6)))
     }
 }
