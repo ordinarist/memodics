@@ -77,8 +77,10 @@ public final class LookupPipeline: @unchecked Sendable {
             sourceApplication: sourceApplication, context: rawText, translation: translation)
 
         // 7–8. Upsert vocab, bump counts (always), record occurrences.
+        // Only English (Latin-script) items become vocabulary; the cache keeps the
+        // provider's raw analysis and the lookup above is recorded regardless.
         var displayVocab: [LookupVocabulary] = []
-        for v in analyzed.rankedForDisplay() {
+        for v in analyzed.filter(EnglishVocabulary.accepts).rankedForDisplay() {
             let item = try vocabulary.upsert(lemma: v.lemma, type: v.type,
                                              meaning: v.meaning, translation: v.meaning,
                                              cefr: v.cefr)

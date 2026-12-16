@@ -118,4 +118,61 @@ final class LookupPipelineTests: XCTestCase {
         // CEFR persisted on the canonical item.
         XCTAssertEqual(outcome.vocabulary.first?.item.cefr, .a1)
     }
+
+    // MARK: - English-only vocabulary
+
+    private func makeParts(result: TranslationResult) throws
+        -> (pipeline: LookupPipeline, provider: MockTranslationProvider, vocab: VocabularyService,
+            history: LookupHistoryService, cache: CacheService) {
+        let clock = TestClock()
+        let db = try Database.inMemory()
+        let provider = MockTranslationProvider(result: result)
+        let cache = CacheService(database: db, now: clock.now)
+        let vocab = VocabularyService(database: db, now: clock.now)
+        let history = LookupHistoryService(database: db, now: clock.now)
+        let pipeline = LookupPipeline(provider: provider, cache: cache, vocabulary: vocab, history: history)
+        return (pipeline, provider, vocab, history, cache)
+    }
+
+    func testNonEnglishSelectionIsTranslatedButCreatesNoVocabulary() async throws {
+        let result = TranslationResult(translation: "Vui lòng gửi.", vocabulary: [
+            AnalyzedVocabulary(surfaceForm: "送信", lemma: "送信", meaning: "gửi"),
+        ])
+        let (pipeline, _, vocab, history, _) = try makeParts(result: result)
+        let outcome = try await pipeline.lookup(rawText: "送信してください。", sourceApplication: "Slack")
+
+        XCTAssertEqual(outcome.translation, "Vui lòng gửi.")
+        XCTAssertTrue(outcome.vocabulary.isEmpty)
+        XCTAssertTrue(try vocab.all().isEmpty)
+        XCTAssertEqual(try history.all().count, 1)   // the lookup itself is still recorded
+    }
+
+    func testMixedSelectionKeepsOnlyEnglishVocabulary() async throws {
+        let result = TranslationResult(translation: "Câu trả lời là ẩn danh (「匿名」).", vocabulary: [
+            AnalyzedVocabulary(surfaceForm: "anonymous", lemma: "anonymous", meaning: "ẩn danh"),
+            AnalyzedVocabulary(surfaceForm: "匿名", lemma: "匿名", meaning: "ẩn danh"),
+        ])
+        let (pipeline, _, vocab, _, _) = try makeParts(result: result)
+        let outcome = try await pipeline.lookup(rawText: "Responses are anonymous (「匿名」).",
+                                                sourceApplication: "Safari")
+
+        XCTAssertEqual(outcome.vocabulary.map(\.item.lemma), ["anonymous"])
+        XCTAssertEqual(try vocab.all().map(\.lemma), ["anonymous"])
+    }
+
+    func testCachedNonEnglishAnalysisCreatesNoVocabularyOnCacheHit() async throws {
+        let unused = TranslationResult(translation: "unused", vocabulary: [])
+        let (pipeline, provider, vocab, _, cache) = try makeParts(result: unused)
+        try cache.store(rawText: "条件を外す", translation: "Bỏ điều kiện",
+                        analysisJSON: AnalysisCodec.encode([
+                            AnalyzedVocabulary(surfaceForm: "外す", lemma: "外す", meaning: "bỏ"),
+                        ]))
+        let outcome = try await pipeline.lookup(rawText: "条件を外す", sourceApplication: nil)
+
+        XCTAssertTrue(outcome.servedFromCache)
+        XCTAssertEqual(provider.callCount, 0)
+        XCTAssertEqual(outcome.translation, "Bỏ điều kiện")
+        XCTAssertTrue(outcome.vocabulary.isEmpty)
+        XCTAssertTrue(try vocab.all().isEmpty)
+    }
 }

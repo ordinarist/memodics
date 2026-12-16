@@ -93,7 +93,9 @@ public final class LLMTranslationProvider: TranslationProvider, @unchecked Senda
             : " Do NOT include these already-known lemmas in the vocabulary array: \(knownLemmas.joined(separator: ", "))."
         return """
         You are a reading assistant for an English learner whose target language is \(targetLanguage).
-        Translate the user's English text into \(targetLanguage), then identify vocabulary worth learning.
+        The user's text may be in any language. Translate it into \(targetLanguage).
+        Then identify vocabulary worth learning — ONLY English words and expressions; never include items \
+        from any other language (Japanese, Chinese, Korean, French, …). If the text is not English, return "vocabulary": [].
         Prefer genuine dictionary entries. DO NOT include proper nouns, personal/place/brand names, \
         pure numbers, code identifiers, file paths, or URLs, and skip elementary function words \
         (articles, basic pronouns, simple prepositions).
