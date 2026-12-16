@@ -854,17 +854,20 @@ points, badges, level-ups or celebration/guilt messaging).
 
 ## Cards
 
-- Every card shows a real context sentence and its source application. Contexts
-  rotate across the word's recorded occurrences; a long context is trimmed to the
-  sentence containing the word (about 300 characters).
+- A card shows a real context sentence and its source application whenever the
+  word can be located in it. Contexts rotate across the word's recorded
+  occurrences; a long context is trimmed to the sentence containing the word (about
+  300 characters). If the word has no recorded context, or cannot be located in the
+  one chosen, **no sentence is shown** in any mode (never unrelated text).
 - The meaning used is the one from **that sentence's own cached analysis**, falling
-  back to the vocabulary meaning. No network call is made.
+  back to the vocabulary meaning when that is missing or blank. No network call is made.
 - **Boxes 1–2: choice** — pick the meaning among the correct one and three
   distractors taken from other vocabulary. Picking an option grades automatically;
-  a wrong pick or "Don't know" is *forgot*.
-- **Boxes 3–5: typing** — a cloze sentence with the word blanked, plus a hint
-  (the meaning and the first letter of each word). If the word cannot be located in
-  the context, no sentence is shown, only the hint and the input.
+  a wrong pick or "Don't know" is *forgot*. Distractors prefer the same vocabulary
+  type, then the nearest CEFR level; all four meanings are distinct.
+- **Boxes 3–5: typing** — a cloze sentence with the word blanked (every occurrence
+  in the excerpt, so the sentence never shows the answer), plus a hint (the meaning
+  and the first letter of each word).
 - **Self-grade fallback** ("Show answer" → Forgot / Remembered) when fewer than
   three usable distractors exist.
 - **Typed answers** are normalized (case, whitespace, curly quotes, trailing
@@ -884,7 +887,12 @@ points, badges, level-ups or celebration/guilt messaging).
   lookup count, then most recently seen.
 - A card answered *forgot* returns **once** at the end of the same session; the
   relearn answer is logged but does not change box or due date.
-- The end screen reads "Done for now" with the next due count; nothing else.
+- The end screen reads "Done for now" (or "Nothing to review right now" when there
+  was nothing to review) with the next due count, plus "Learn 10 more new words"
+  while eligible words remain; no stats, streaks or celebration.
+- Opening review while the window shows a finished session, or one begun before the
+  current review day, starts a fresh session; an in-progress session from today is
+  just brought to the front.
 - Every answer is persisted immediately (`review_card`, `review_log`), so a session
   can be abandoned at any time. The log keeps enough detail to switch scheduler later.
 
@@ -900,15 +908,26 @@ points, badges, level-ups or celebration/guilt messaging).
 A reminder is sent only when **all** hold: reminders are enabled (default on);
 there are cards to review now (due cards plus new words still allowed today);
 the time is within active hours (default 09:00–22:00); fewer than 3 reminders have
-been sent today; at least 3 hours have passed since the previous one; the user has
-not snoozed ("Later" snoozes 1 hour); and no review session ended within the last
-hour and the review window is not open. Evaluation runs about every 15 minutes and
-on wake from sleep.
+been sent on the current calendar day (the cap resets at midnight, unlike the review
+day, which rolls over at 04:00); at least 3 hours have passed since the previous
+one; the user has not snoozed ("Later" snoozes 1 hour); no review session ended
+within the last hour; and no review session is in progress in the review window (a
+finished screen left open does not count). Evaluation runs about every 15 minutes
+and on wake from sleep.
+
+"Later" means "remind me again in about an hour": once the snooze has elapsed, the
+3-hour gap is waived for that one reminder (every other rule, including the 3-per-day
+cap, still applies); after it is sent the gap applies again.
 
 The native notification reads "Memodics" with the body
 `N cards to review · about M min` (about 20 seconds per card) and the actions
-**Review now** (also a plain click) and **Later**. If notification permission is
-missing the app says so (menu and review window) instead of pretending.
+**Review now** (also a plain click) and **Later**. A new reminder replaces the
+previous one in Notification Center. If notification permission is missing the app
+says so (menu and review window) instead of pretending.
+
+Native notifications are used **only** for review reminders. Lookup status messages
+("No text selected", "Translation failed", "Detection is off", …) always appear in
+the on-screen HUD, which Focus / Do Not Disturb cannot silence.
 
 ## Entry points
 

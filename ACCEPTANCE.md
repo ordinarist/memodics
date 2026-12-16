@@ -9,7 +9,7 @@ Status legend:
 - **BLOCKED** — constrained by a genuine macOS limitation; the supported fallback used
   is documented.
 
-Automated suite: **190 tests, 0 failures** (`swift test`). Build: clean, zero warnings
+Automated suite: **203 tests, 0 failures** (`swift test`). Build: clean, zero warnings
 (`swift build`). App launches as an accessory process and as a signed `.app` bundle
 without crashing.
 
@@ -121,8 +121,8 @@ steps are listed under *Interactive verification steps → Vocabulary Review* be
 | Typed answers (exact, almost, wrong) | PASS | `AnswerCheckerTests`. |
 | Relearn once, learn-more, new-card limit | PASS | `ReviewSessionTests`, `ReviewEngineTests`. |
 | Reminder rules (cap, gap, hours, snooze, quiet after session) | PASS | `ReminderPolicyTests`. |
-| Notification banner + Review now / Later actions | READY | Manual check pending (steps 10–12 below). Needs the app installed in an Applications folder. |
-| Review window flows (choice, typing, graduation, end screen) | READY | Manual check pending (steps 13–16 below). |
+| Notification banner + Review now / Later actions; lookup status stays in the HUD | READY | Manual check pending (steps 10–12 and 17 below). Needs the app installed in an Applications folder. |
+| Review window flows (choice, typing, graduation, end screen, fresh session) | READY | Manual check pending (steps 13–16 and 18 below). |
 
 ---
 
@@ -144,32 +144,52 @@ steps are listed under *Interactive verification steps → Vocabulary Review* be
 Prerequisites: install the app in `/Applications` (a launch from `/tmp` or `build/`
 cannot post notifications), allow notifications for Memodics, and have at least one
 due card or unreviewed learning word. Log: `~/Library/Logs/Memodics/memodics.log`.
-`$DB` is `~/Library/Application Support/Memodics/memodics.sqlite`.
+In the Terminal used for these steps define
+`DB="$HOME/Library/Application Support/Memodics/memodics.sqlite"` (the path has a
+space, so always write `"$DB"` in quotes).
 
 10. Reminder banner: `defaults write com.memodics.app reviewReminderStartHour -int 0`,
     same for `reviewReminderEndHour -int 23`, `defaults delete com.memodics.app reviewReminderState`,
     then relaunch. Within ~60 s the log shows `Reminders: sent "N cards to review · about M min"`
     and a banner "Memodics — N cards to review · about M min" appears with **Review now** / **Later**.
 11. Review now: click **Review now** (and, on a fresh banner, the banner body). The log shows
-    `action REVIEW_NOW` (or the default action) and the review window opens.
+    `action REVIEW_NOW` (or the default action) and the review window opens. Clicking the
+    banner does not additionally pop the menu-bar menu.
 12. Later: on a fresh banner click **Later**. The log shows `action LATER` then
-    `Reminders: snoozed until …`; later evaluations log `Reminders: not due` and nothing
-    posts for 1 h. (The reminder state is a binary blob in UserDefaults — verify via the log,
-    not `defaults read`.) Clean up with `defaults delete com.memodics.app reviewReminderStartHour reviewReminderEndHour reviewReminderState`.
-13. Menu entry and choice cards: save `sqlite3 $DB "SELECT id, lemma, lookup_count, last_seen_at, status FROM vocabulary" > /tmp/vocab-before.txt`.
+    `Reminders: snoozed until …`; evaluations in the next hour log `Reminders: not due`.
+    About an hour later (at the first 15-minute evaluation after the snooze ends) a new
+    reminder is sent even though fewer than 3 h passed since the previous one, unless 3 were
+    already sent today. Notification Center then holds a single Memodics reminder (each new
+    one replaces the previous). (The reminder state is a binary blob in UserDefaults — verify
+    via the log, not `defaults read`.)
+13. Menu entry and choice cards: save `sqlite3 "$DB" "SELECT id, lemma, lookup_count, last_seen_at, status FROM vocabulary" > /tmp/vocab-before.txt`.
     The menu-bar menu shows **Review (N)…** (**Review…** at 0), and re-opening the app
-    (`open -a Memodics` / Spotlight) shows the same item. Open Review, press **1–4**: the
-    right option turns green (a wrong pick turns red), Return advances, **Don't know**
-    reveals the answer, Esc closes.
-14. Typing cards: `sqlite3 $DB "UPDATE review_card SET box=3, due_at=0 WHERE vocabulary_id=<id>"`,
+    (`open -a Memodics` / Spotlight) shows the same item. Open Review and answer at least one
+    card: press **1–4**, the right option turns green (a wrong pick turns red), Return
+    advances, **Don't know** reveals the answer, Esc closes. Cards exist only for answered
+    words, so list them now: `sqlite3 "$DB" "SELECT vocabulary_id FROM review_card"`; use one of
+    these ids as `<id>` in steps 14 and 16.
+14. Typing cards: `sqlite3 "$DB" "UPDATE review_card SET box=3, due_at=0 WHERE vocabulary_id=<id>"`,
     reopen Review. The exact word is accepted; a synonym shows the answer with **Forgot**
     preselected; a one-letter typo on a word of 5+ letters shows "Almost" with **Remembered**
     preselected.
 15. Relearn and end screen: a forgotten card reappears once at the end. The last screen reads
     "Done for now" with the next due count (or "Nothing to review right now"), plus
     **Learn 10 more new words** while eligible words remain.
-16. Graduation and invariants: `sqlite3 $DB "UPDATE review_card SET box=5, due_at=0 WHERE vocabulary_id=<id>"`,
+16. Graduation and invariants: `sqlite3 "$DB" "UPDATE review_card SET box=5, due_at=0 WHERE vocabulary_id=<id>"`,
     answer correctly. The prompt "Mark as understood?" appears; Return = **Keep reviewing**
     (card stays in box 5); **Mark as understood** sets the word's status to `understood`.
     Re-run the first query into `/tmp/vocab-after.txt` and `diff` against the before file: only
     words you explicitly marked understood differ (lookup counts and last-seen are untouched).
+17. Lookup status in the HUD: with nothing selected press **⌥⌘L**. "No text selected" appears
+    in the on-screen HUD panel near the menu bar, not as a notification banner, and nothing is
+    added to Notification Center (also with a Focus mode on).
+18. Finished window left open: reach "Done for now", then switch to another app without
+    closing the window. The log shows `Review session ended` once (closing the window
+    afterwards does not log it again). Choosing **Review (N)…** brings the window back with a
+    fresh session, not the old end screen. With cards waiting, reminders resume after the
+    1-hour quiet period even though the finished window is still open (the log shows
+    `windowOpen=false`).
+
+Clean up afterwards with
+`defaults delete com.memodics.app reviewReminderStartHour reviewReminderEndHour reviewReminderState`.

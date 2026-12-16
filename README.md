@@ -94,11 +94,12 @@ sentences you were reading.
    word through all five boxes, Memodics *suggests* marking it understood — you decide.
 4. In **Settings → Review** set the number of **new words per day** (default 10),
    whether to **remind me to review**, and the reminder hours (default 09:00–22:00).
-   Reminders are limited to 3 a day.
+   Reminders are limited to 3 a day; **Later** reminds you again in about an hour.
 
 Reviewing never changes your lookup counts or highlighting. Native notifications
-need the app installed in `/Applications` (a copy launched from `/tmp` or the
-`build/` folder is rejected by macOS).
+are used only for review reminders (lookup messages such as "No text selected"
+always appear on screen) and need the app installed in `/Applications` (a copy
+launched from `/tmp` or the `build/` folder is rejected by macOS).
 
 ### Why a hotkey instead of automatic detection?
 
