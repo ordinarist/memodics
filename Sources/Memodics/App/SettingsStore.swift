@@ -17,6 +17,9 @@ final class SettingsStore: ObservableObject {
         static let maxCharacters = "maxCharacters"
         static let launchAtLogin = "launchAtLogin"
         static let reviewNewPerDay = "reviewNewPerDay"
+        static let reviewRemindersEnabled = "reviewRemindersEnabled"
+        static let reviewReminderStartHour = "reviewReminderStartHour"
+        static let reviewReminderEndHour = "reviewReminderEndHour"
     }
 
     static let defaultEndpoint = "https://api.openai.com/v1/chat/completions"
@@ -45,8 +48,22 @@ final class SettingsStore: ObservableObject {
     @Published var maxCharacters: Int { didSet { defaults.set(maxCharacters, forKey: Keys.maxCharacters) } }
     @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
 
-    /// New words introduced into review per day (Settings UI comes later).
+    /// New words introduced into review per day.
     @Published var reviewNewPerDay: Int { didSet { defaults.set(reviewNewPerDay, forKey: Keys.reviewNewPerDay) } }
+    @Published var reviewRemindersEnabled: Bool { didSet { defaults.set(reviewRemindersEnabled, forKey: Keys.reviewRemindersEnabled) } }
+    /// First hour (local, 0...22) in which reminders may fire. Raising it to or
+    /// past the end hour bumps the end hour so the `[start, end)` window is
+    /// never empty or inverted.
+    @Published var reviewReminderStartHour: Int {
+        didSet {
+            defaults.set(reviewReminderStartHour, forKey: Keys.reviewReminderStartHour)
+            if reviewReminderStartHour >= reviewReminderEndHour {
+                reviewReminderEndHour = min(reviewReminderStartHour + 1, 23)
+            }
+        }
+    }
+    /// Hour (local, exclusive) at which reminders stop.
+    @Published var reviewReminderEndHour: Int { didSet { defaults.set(reviewReminderEndHour, forKey: Keys.reviewReminderEndHour) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -63,6 +80,16 @@ final class SettingsStore: ObservableObject {
         self.maxCharacters = defaults.object(forKey: Keys.maxCharacters) as? Int ?? 4000
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
         self.reviewNewPerDay = defaults.object(forKey: Keys.reviewNewPerDay) as? Int ?? 10
+        self.reviewRemindersEnabled = defaults.object(forKey: Keys.reviewRemindersEnabled) as? Bool ?? true
+        self.reviewReminderStartHour = defaults.object(forKey: Keys.reviewReminderStartHour) as? Int ?? 9
+        self.reviewReminderEndHour = defaults.object(forKey: Keys.reviewReminderEndHour) as? Int ?? 22
+    }
+
+    /// Reminder configuration for `ReminderPolicy`.
+    func reminderSettings() -> ReminderSettings {
+        ReminderSettings(enabled: reviewRemindersEnabled,
+                         activeStartHour: reviewReminderStartHour,
+                         activeEndHour: reviewReminderEndHour)
     }
 
     /// Load the API key from the Keychain off the main thread so a Keychain

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dashboard: DashboardWindowController?
     private var settingsWindow: SettingsWindowController!
     private var reviewWindow: ReviewWindowController?
+    private var reminder: ReminderController?
     private let hotKey = HotKeyManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -82,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.logger.info("Secrets loaded (no database; provider not reloaded)")
             }
         }
+
+        startReminders()
 
         // Prompt (non-blocking) so the app appears in the Accessibility list.
         if !accessibility.isTrusted() {
@@ -173,10 +176,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settings: settings,
                 notificationsAllowed: { [weak self] in self?.currentNotificationsAllowed() },
                 onOpenNotificationSettings: { [weak self] in self?.openNotificationSettings() },
-                onSessionEnded: { [weak self] in self?.logger.info("Review session ended") },
+                onSessionEnded: { [weak self] in
+                    self?.logger.info("Review session ended")
+                    self?.reminder?.sessionEnded()
+                },
                 logger: logger)
         }
         reviewWindow?.show()
+    }
+
+    /// Wires the reminder controller to the notifier actions and starts its schedule.
+    private func startReminders() {
+        let controller = ReminderController(
+            settings: settings,
+            counts: { [weak self] in self?.reviewCounts() },
+            notifier: notifier,
+            isReviewWindowOpen: { [weak self] in self?.reviewWindow?.isOpen ?? false },
+            logger: logger)
+        reminder = controller
+        notifier.onReviewNow = { [weak self] in self?.openReview() }
+        notifier.onLater = { [weak self] in self?.reminder?.snooze() }
+        controller.start()
+    }
+
+    /// Review counts for reminders; nil (no reminder) if unavailable or on error.
+    private func reviewCounts() -> ReviewCounts? {
+        guard let environment else { return nil }
+        do {
+            return try environment.review.counts(newPerDay: settings.reviewNewPerDay)
+        } catch {
+            logger.error("Review counts failed: \(error)")
+            return nil
+        }
     }
 
     /// Cards waiting for review now (due + today's new allowance); nil if unavailable.
