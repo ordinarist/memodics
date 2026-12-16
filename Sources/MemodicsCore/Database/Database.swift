@@ -44,6 +44,11 @@ public struct Row {
     public func date(_ index: Int32) -> Date {
         Date(timeIntervalSince1970: sqlite3_column_double(stmt, index))
     }
+
+    public func dateOptional(_ index: Int32) -> Date? {
+        if sqlite3_column_type(stmt, index) == SQLITE_NULL { return nil }
+        return date(index)
+    }
 }
 
 /// Thin, thread-safe wrapper over a system SQLite connection.
