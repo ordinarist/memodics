@@ -75,11 +75,14 @@ public final class VocabularyService {
     /// Reset an item to the learning state (lets the user undo a mistaken mark).
     /// A previously understood item re-enters review at box 1, due now.
     public func markLearning(id: Int64) throws {
-        let previous = try get(id: id)?.status
-        try db.run("UPDATE vocabulary SET status = 'learning' WHERE id = ?", [.int(id)])
-        if previous == .understood {
-            try db.run("UPDATE review_card SET box = 1, due_at = ? WHERE vocabulary_id = ?",
-                       [.double(now().timeIntervalSince1970), .int(id)])
+        // Status change and card reset commit together or not at all.
+        try db.transaction {
+            let previous = try get(id: id)?.status
+            try db.run("UPDATE vocabulary SET status = 'learning' WHERE id = ?", [.int(id)])
+            if previous == .understood {
+                try db.run("UPDATE review_card SET box = 1, due_at = ? WHERE vocabulary_id = ?",
+                           [.double(now().timeIntervalSince1970), .int(id)])
+            }
         }
     }
 

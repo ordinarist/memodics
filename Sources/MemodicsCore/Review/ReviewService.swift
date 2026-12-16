@@ -118,8 +118,15 @@ public final class ReviewService {
 
     // MARK: - Answers
 
+    /// Records one answer atomically: the card upsert and its log row commit together, and the
+    /// connection is held for the whole unit so concurrent lookup writes are never rolled back with it.
     @discardableResult
     public func record(_ answer: ReviewAnswer) throws -> ReviewOutcome {
+        try db.transaction { try unsafeRecord(answer) }
+    }
+
+    /// Runs inside `record`'s transaction.
+    private func unsafeRecord(_ answer: ReviewAnswer) throws -> ReviewOutcome {
         let timestamp = now()
         let existing = try card(vocabularyId: answer.vocabularyId)
         let boxBefore = existing?.box ?? 1
@@ -143,29 +150,22 @@ public final class ReviewService {
             reviewCount: (existing?.reviewCount ?? 0) + 1,
             lapseCount: (existing?.lapseCount ?? 0) + (answer.result == .forgot ? 1 : 0))
 
-        try db.execute("BEGIN;")
-        do {
-            try db.run("""
-                INSERT INTO review_card (vocabulary_id, box, due_at, introduced_at, last_reviewed_at, review_count, lapse_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(vocabulary_id) DO UPDATE SET
-                    box = excluded.box,
-                    due_at = excluded.due_at,
-                    last_reviewed_at = excluded.last_reviewed_at,
-                    review_count = excluded.review_count,
-                    lapse_count = excluded.lapse_count
-                """,
-                [.int(updated.vocabularyId), .int(Int64(updated.box)),
-                 .double(updated.dueAt.timeIntervalSince1970),
-                 .double(updated.introducedAt.timeIntervalSince1970),
-                 .double(timestamp.timeIntervalSince1970),
-                 .int(Int64(updated.reviewCount)), .int(Int64(updated.lapseCount))])
-            try insertLog(answer, at: timestamp, boxBefore: boxBefore, boxAfter: step.box)
-            try db.execute("COMMIT;")
-        } catch {
-            try? db.execute("ROLLBACK;")
-            throw error
-        }
+        try db.run("""
+            INSERT INTO review_card (vocabulary_id, box, due_at, introduced_at, last_reviewed_at, review_count, lapse_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(vocabulary_id) DO UPDATE SET
+                box = excluded.box,
+                due_at = excluded.due_at,
+                last_reviewed_at = excluded.last_reviewed_at,
+                review_count = excluded.review_count,
+                lapse_count = excluded.lapse_count
+            """,
+            [.int(updated.vocabularyId), .int(Int64(updated.box)),
+             .double(updated.dueAt.timeIntervalSince1970),
+             .double(updated.introducedAt.timeIntervalSince1970),
+             .double(timestamp.timeIntervalSince1970),
+             .int(Int64(updated.reviewCount)), .int(Int64(updated.lapseCount))])
+        try insertLog(answer, at: timestamp, boxBefore: boxBefore, boxAfter: step.box)
         return ReviewOutcome(card: updated, graduated: step.graduated)
     }
 

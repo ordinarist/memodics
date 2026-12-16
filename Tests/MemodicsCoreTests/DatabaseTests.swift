@@ -69,6 +69,59 @@ final class DatabaseTests: XCTestCase {
         XCTAssertTrue(tables.contains("review_log"))
     }
 
+    // MARK: - Transactions
+
+    private struct Boom: Error {}
+
+    func testTransactionCommitsAndReturnsTheBodyResult() throws {
+        let db = try Database.inMemory()
+        try db.execute("CREATE TABLE t(x INTEGER)")
+        let id = try db.transaction { () throws -> Int64 in
+            try db.run("INSERT INTO t(x) VALUES (?)", [.int(1)])
+            return try db.run("INSERT INTO t(x) VALUES (?)", [.int(2)])
+        }
+        XCTAssertEqual(id, 2)
+        XCTAssertEqual(try db.queryScalarInt("SELECT COUNT(*) FROM t"), 2)
+    }
+
+    func testTransactionRollsBackAllWritesOnError() throws {
+        let db = try Database.inMemory()
+        try db.execute("CREATE TABLE t(x INTEGER)")
+        try db.execute("INSERT INTO t(x) VALUES (0)")
+        XCTAssertThrowsError(try db.transaction {
+            try db.run("INSERT INTO t(x) VALUES (1)")
+            try db.execute("UPDATE t SET x = 10 WHERE x = 0")
+            XCTAssertEqual(try db.queryScalarInt("SELECT COUNT(*) FROM t"), 2)
+            _ = try db.query("SELECT x FROM t") { $0.intValue(0) }
+            throw Boom()
+        }) { XCTAssertTrue($0 is Boom) }
+        XCTAssertEqual(try db.query("SELECT x FROM t ORDER BY x") { $0.intValue(0) }, [0])
+        // No transaction left open: a new one starts and commits normally.
+        try db.transaction { try db.run("INSERT INTO t(x) VALUES (3)") }
+        XCTAssertEqual(try db.queryScalarInt("SELECT COUNT(*) FROM t"), 2)
+    }
+
+    func testTransactionHoldsTheConnectionAgainstOtherThreads() throws {
+        let db = try Database.inMemory()
+        try db.execute("CREATE TABLE t(x INTEGER)")
+        let otherStarted = DispatchSemaphore(value: 0)
+        let otherDone = DispatchSemaphore(value: 0)
+        XCTAssertThrowsError(try db.transaction {
+            try db.run("INSERT INTO t(x) VALUES (1)")
+            DispatchQueue.global().async {
+                otherStarted.signal()
+                try? db.run("INSERT INTO t(x) VALUES (99)")
+                otherDone.signal()
+            }
+            otherStarted.wait()
+            // The other thread's write must wait for this unit, not land inside it.
+            XCTAssertEqual(otherDone.wait(timeout: .now() + 0.2), .timedOut)
+            throw Boom()
+        })
+        XCTAssertEqual(otherDone.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(try db.query("SELECT x FROM t") { $0.intValue(0) }, [99])
+    }
+
     func testV2DatabaseMigratesToV3KeepingRows() throws {
         let path = NSTemporaryDirectory() + "memodics-v2-\(UUID().uuidString).sqlite"
         defer { try? FileManager.default.removeItem(atPath: path) }

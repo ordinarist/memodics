@@ -63,6 +63,9 @@ public final class Database {
 
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.memodics.database")
+    /// Set on `queue` so code already running on it (a `transaction` body) runs inline
+    /// instead of re-entering `queue.sync`, which would deadlock.
+    private let queueKey = DispatchSpecificKey<UInt8>()
 
     // MARK: - Lifecycle
 
@@ -75,6 +78,7 @@ public final class Database {
             throw DatabaseError.openFailed(msg)
         }
         self.db = handle
+        queue.setSpecific(key: queueKey, value: 1)
         try unsafeExecute("PRAGMA foreign_keys = ON;")
         try unsafeExecute("PRAGMA journal_mode = WAL;")
         try migrate()
@@ -92,13 +96,13 @@ public final class Database {
     // MARK: - Schema version
 
     public var schemaVersion: Int32 {
-        queue.sync {
+        serialized {
             (try? unsafeQueryScalarInt("PRAGMA user_version")).map { Int32($0) } ?? 0
         }
     }
 
     private func migrate() throws {
-        try queue.sync {
+        try serialized {
             var version = Int32((try? unsafeQueryScalarInt("PRAGMA user_version")) ?? 0)
             while version < Database.currentSchemaVersion {
                 let next = version + 1
@@ -125,17 +129,17 @@ public final class Database {
     // MARK: - Public typed API (all serialized)
 
     public func execute(_ sql: String) throws {
-        try queue.sync { try unsafeExecute(sql) }
+        try serialized { try unsafeExecute(sql) }
     }
 
     public func queryScalarInt(_ sql: String) throws -> Int {
-        try queue.sync { try unsafeQueryScalarInt(sql) }
+        try serialized { try unsafeQueryScalarInt(sql) }
     }
 
     /// Run a statement with bound parameters, returning the last inserted rowid.
     @discardableResult
     public func run(_ sql: String, _ params: [SQLValue] = []) throws -> Int64 {
-        try queue.sync {
+        try serialized {
             let stmt = try unsafePrepare(sql, params)
             defer { sqlite3_finalize(stmt) }
             let rc = sqlite3_step(stmt)
@@ -148,7 +152,7 @@ public final class Database {
 
     /// Query rows and map each with `map`.
     public func query<T>(_ sql: String, _ params: [SQLValue] = [], map: (Row) -> T) throws -> [T] {
-        try queue.sync {
+        try serialized {
             let stmt = try unsafePrepare(sql, params)
             defer { sqlite3_finalize(stmt) }
             var results: [T] = []
@@ -161,6 +165,34 @@ public final class Database {
 
     public func tableNames() throws -> [String] {
         try query("SELECT name FROM sqlite_master WHERE type='table'") { $0.string(0) }
+    }
+
+    /// Runs `body` as one atomic unit: BEGIN, body, COMMIT; on any error ROLLBACK and rethrow.
+    ///
+    /// The connection's queue is held for the whole unit, so writes from other threads (e.g.
+    /// the lookup pipeline) wait until it finishes instead of landing inside it and being
+    /// rolled back with it. Database calls made inside `body` run inline on the held queue.
+    /// Not reentrant: calling `transaction` inside `body` fails at BEGIN.
+    ///
+    /// `throws` rather than `rethrows`: BEGIN and COMMIT can fail on their own.
+    public func transaction<T>(_ body: () throws -> T) throws -> T {
+        try serialized {
+            try unsafeExecute("BEGIN;")
+            do {
+                let result = try body()
+                try unsafeExecute("COMMIT;")
+                return result
+            } catch {
+                try? unsafeExecute("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    /// Runs `work` on the connection's queue, or inline when already on it.
+    private func serialized<T>(_ work: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return try work() }
+        return try queue.sync(execute: work)
     }
 
     // MARK: - Unsafe internals (must run on `queue`)

@@ -216,6 +216,43 @@ final class ReviewServiceTests: XCTestCase {
         XCTAssertEqual(card.dueAt, f.clock.current)
     }
 
+    func testRecordRollsBackCardWhenLogInsertFails() throws {
+        let f = try ReviewFixture.make()
+        let w = try f.addWord("phase out", meaning: "loại bỏ dần")
+        try f.db.execute("DROP TABLE review_log")
+        XCTAssertThrowsError(try answer(f, w.id))
+        XCTAssertNil(try f.review.card(vocabularyId: w.id))
+        // No transaction left open: later work on the same connection still commits.
+        let other = try f.addWord("step up", meaning: "tăng cường")
+        try f.db.transaction { try f.db.execute("UPDATE vocabulary SET meaning = 'x' WHERE id = \(other.id)") }
+        XCTAssertEqual(try f.vocabulary.get(id: other.id)?.meaning, "x")
+    }
+
+    func testRecordNeverRollsBackConcurrentWritesFromOtherThreads() throws {
+        let f = try ReviewFixture.make()
+        let w = try f.addWord("phase out", meaning: "loại bỏ dần")
+        try f.db.execute("DROP TABLE review_log")      // every record() now fails and rolls back
+        try f.db.execute("CREATE TABLE side(x INTEGER)")
+        let writes = 2_000
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            for i in 0..<writes { try? f.db.run("INSERT INTO side(x) VALUES (?)", [.int(Int64(i))]) }
+            done.signal()
+        }
+        for _ in 0..<300 { _ = try? answer(f, w.id) }
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(try f.db.queryScalarInt("SELECT COUNT(*) FROM side"), writes)
+    }
+
+    func testMarkLearningRollsBackStatusWhenCardResetFails() throws {
+        let f = try ReviewFixture.make()
+        let w = try f.addWord("phase out", meaning: "loại bỏ dần")
+        try f.vocabulary.markUnderstood(id: w.id)
+        try f.db.execute("DROP TABLE review_card")
+        XCTAssertThrowsError(try f.vocabulary.markLearning(id: w.id))
+        XCTAssertEqual(try f.vocabulary.get(id: w.id)?.status, .understood)
+    }
+
     func testMarkLearningOnLearningItemLeavesCardAlone() throws {
         let f = try ReviewFixture.make()
         let w = try f.addWord("phase out", meaning: "loại bỏ dần")
