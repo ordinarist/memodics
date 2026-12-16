@@ -35,7 +35,9 @@ public struct ReminderState: Equatable, Codable, Sendable {
     }
 
     /// Records a sent reminder, keeping only the most recent `maxRecordedSends`.
+    /// Clears any snooze: the snoozed reminder has now been delivered.
     public mutating func recordSent(at date: Date) {
+        snoozedUntil = nil
         sentAt.append(date)
         if sentAt.count > Self.maxRecordedSends {
             sentAt.removeFirst(sentAt.count - Self.maxRecordedSends)
@@ -44,6 +46,10 @@ public struct ReminderState: Equatable, Codable, Sendable {
 }
 
 /// Pure decision: should a "cards to review" notification fire now?
+///
+/// An elapsed snooze ("Later") waives the minimum gap once, so the user is reminded again about
+/// an hour later; every other rule (enabled, cards waiting, active hours, quiet after a session,
+/// window open, max per calendar day) still applies.
 public enum ReminderPolicy {
     public static func shouldRemind(now: Date, cardsToReview: Int, reviewWindowOpen: Bool,
                                     settings: ReminderSettings, state: ReminderState,
@@ -54,11 +60,12 @@ public enum ReminderPolicy {
         guard hour >= settings.activeStartHour, hour < settings.activeEndHour else { return false }
 
         if let snoozedUntil = state.snoozedUntil, now < snoozedUntil { return false }
+        let snoozeElapsed = state.snoozedUntil != nil
         if let sessionEnded = state.lastSessionEndedAt,
            now < sessionEnded.addingTimeInterval(ReminderSettings.quietAfterSession) {
             return false
         }
-        if let lastSent = state.sentAt.max(),
+        if !snoozeElapsed, let lastSent = state.sentAt.max(),
            now < lastSent.addingTimeInterval(ReminderSettings.minimumGap) {
             return false
         }

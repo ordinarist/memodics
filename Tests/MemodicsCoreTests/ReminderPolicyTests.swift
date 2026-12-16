@@ -59,6 +59,32 @@ final class ReminderPolicyTests: XCTestCase {
         XCTAssertTrue(remind(now: date(2026, 12, 15, 10, 30), state: snoozed))
     }
 
+    func testElapsedSnoozeWaivesTheMinimumGapOnce() {
+        var s = state(sent: [date(2026, 12, 15, 10)], snoozedUntil: date(2026, 12, 15, 11, 5))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 0), state: s))
+        XCTAssertTrue(remind(now: date(2026, 12, 15, 11, 5), state: s))     // 3 h gap waived
+
+        s.recordSent(at: date(2026, 12, 15, 11, 5))
+        XCTAssertNil(s.snoozedUntil)
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 20), state: s))   // gap applies again
+        XCTAssertTrue(remind(now: date(2026, 12, 15, 14, 5), state: s))
+    }
+
+    func testSnoozedReminderStillRespectsOtherRules() {
+        let threeToday = [date(2026, 12, 15, 9), date(2026, 12, 15, 12), date(2026, 12, 15, 15)]
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 16, 5),
+                              state: state(sent: threeToday, snoozedUntil: date(2026, 12, 15, 16))))
+        let snoozed = state(sent: [date(2026, 12, 15, 10)], snoozedUntil: date(2026, 12, 15, 11))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 5),
+                              state: state(sent: [date(2026, 12, 15, 10)], snoozedUntil: date(2026, 12, 15, 11),
+                                           lastSessionEndedAt: date(2026, 12, 15, 10, 30))))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 5), state: snoozed, open: true))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 5), cards: 0, state: snoozed))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 11, 5), settings: ReminderSettings(enabled: false), state: snoozed))
+        XCTAssertFalse(remind(now: date(2026, 12, 15, 22, 5), state: state(sent: [date(2026, 12, 15, 21)],
+                                                                         snoozedUntil: date(2026, 12, 15, 22))))
+    }
+
     func testQuietAfterSessionAndWhileWindowOpen() {
         let session = state(lastSessionEndedAt: date(2026, 12, 15, 9, 30))
         XCTAssertFalse(remind(now: date(2026, 12, 15, 10, 0), state: session))
