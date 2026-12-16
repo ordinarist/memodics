@@ -13,6 +13,24 @@ public struct ReviewQueueItem: Equatable, Sendable {
     }
 }
 
+/// Where a review session stands, for the review window's progress line.
+/// `completed` counts every card passed (answered or skipped); `total` counts every queued
+/// card, including relearn repeats and "learn more" words, so it can grow mid-session.
+/// The score counts each card's first answer only: relearn repeats are practice.
+public struct ReviewProgress: Equatable, Sendable {
+    public let completed: Int
+    public let total: Int
+    public let remembered: Int
+    public let forgot: Int
+
+    public init(completed: Int, total: Int, remembered: Int, forgot: Int) {
+        self.completed = completed
+        self.total = total
+        self.remembered = remembered
+        self.forgot = forgot
+    }
+}
+
 /// In-memory queue for one review session: due cards first, then new words.
 /// A card answered `.forgot` comes back once at the end as a relearn item;
 /// answering a relearn item never queues another repeat.
@@ -21,6 +39,8 @@ public struct ReviewSession: Equatable, Sendable {
     private var index = 0
     public private(set) var answeredCount = 0
     public private(set) var queuedNewIds: Set<Int64>
+    private var rememberedCount = 0
+    private var forgotCount = 0
 
     public init(dueIds: [Int64], newIds: [Int64]) {
         queue = dueIds.map { ReviewQueueItem(vocabularyId: $0, isNew: false, isRelearn: false) }
@@ -36,13 +56,23 @@ public struct ReviewSession: Equatable, Sendable {
         index >= queue.count
     }
 
+    public var progress: ReviewProgress {
+        ReviewProgress(completed: index, total: queue.count,
+                       remembered: rememberedCount, forgot: forgotCount)
+    }
+
     /// Records the answer for the current item and moves to the next one.
     /// No-op when the session is already finished.
     public mutating func advance(after result: ReviewResult) {
         guard let item = current else { return }
         index += 1
         answeredCount += 1
-        if result == .forgot && !item.isRelearn {
+        guard !item.isRelearn else { return }
+        switch result {
+        case .remembered:
+            rememberedCount += 1
+        case .forgot:
+            forgotCount += 1
             queue.append(ReviewQueueItem(vocabularyId: item.vocabularyId, isNew: false, isRelearn: true))
         }
     }

@@ -9,7 +9,7 @@ Status legend:
 - **BLOCKED** — constrained by a genuine macOS limitation; the supported fallback used
   is documented.
 
-Automated suite: **214 tests, 0 failures** (`swift test`). Build: clean, zero warnings
+Automated suite: **216 tests, 0 failures** (`swift test`). Build: clean, zero warnings
 (`swift build`). App launches as an accessory process and as a signed `.app` bundle
 without crashing.
 
@@ -120,6 +120,7 @@ steps are listed under *Interactive verification steps → Vocabulary Review* be
 | Card modes per box and self-grade fallback | PASS | `ReviewCardBuilderTests`. |
 | Typed answers (exact, almost, wrong) | PASS | `AnswerCheckerTests`. |
 | Relearn once, learn-more, new-card limit | PASS | `ReviewSessionTests`, `ReviewEngineTests`. |
+| Progress line: position, growing total, first-answer score | PASS | `ReviewSessionTests` (`testProgress…`). |
 | Reminder rules (cap, gap, hours, snooze, quiet after session) | PASS | `ReminderPolicyTests`. |
 | Notification banner + Review now / Later actions; lookup status stays in the HUD | READY | Manual check pending (steps 10–12 and 17 below). Needs the app installed in an Applications folder. |
 | Review window flows (choice, typing, graduation, end screen, fresh session) | READY | Manual check pending (steps 13–16 and 18 below). |
@@ -178,9 +179,13 @@ space, so always write `"$DB"` in quotes).
 13. Menu entry and choice cards: save `sqlite3 "$DB" "SELECT id, lemma, lookup_count, last_seen_at, status FROM vocabulary" > /tmp/vocab-before.txt`.
     The menu-bar menu shows **Review (N)…** (**Review…** at 0), and re-opening the app
     (`open -a Memodics` / Spotlight) shows the same item. Open Review and answer at least one
-    card: press **1–4**, the right option turns green (a wrong pick turns red), Return
-    advances, **Don't know** reveals the answer, Esc closes. Cards exist only for answered
-    words, so list them now: `sqlite3 "$DB" "SELECT vocabulary_id FROM review_card"`; use one of
+    card: the four options form a 2×2 grid; press **1–4** (or click a tile), the right
+    tile turns green with a check (a wrong pick turns red with a cross), Return
+    advances, **Don't know** reveals the answer, Esc closes. The reviewed word is
+    highlighted in the sentence (accent colour, underlined). Above the card,
+    "position / total" and the ✓ / ✗ count update after each answer; a forgotten card
+    adds one to the total and comes back tagged *Relearn*, without changing the count.
+    Cards exist only for answered words, so list them now: `sqlite3 "$DB" "SELECT vocabulary_id FROM review_card"`; use one of
     these ids as `<id>` in steps 14 and 16.
 14. Typing cards: `sqlite3 "$DB" "UPDATE review_card SET box=3, due_at=0 WHERE vocabulary_id=<id>"`,
     reopen Review. The exact word is accepted; a synonym shows the answer with **Forgot**
@@ -204,8 +209,8 @@ space, so always write `"$DB"` in quotes).
     1-hour quiet period even though the finished window is still open (the log shows
     `windowOpen=false`).
 
-Clean up afterwards with
-`defaults delete com.memodics.app reviewReminderStartHour reviewReminderEndHour reviewReminderState`.
+Clean up afterwards (`defaults delete` takes one key per call) with
+`for k in reviewReminderStartHour reviewReminderEndHour reviewReminderState; do defaults delete com.memodics.app $k; done`.
 
 ### English-Only Vocabulary (SPEC §31)
 

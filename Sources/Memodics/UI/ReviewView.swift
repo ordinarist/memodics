@@ -45,6 +45,11 @@ final class ReviewViewModel: ObservableObject {
     @Published private(set) var notificationsOff = false
     /// Changes for every presented card so the view can reset per-card state.
     @Published private(set) var cardToken = 0
+    /// Session totals and score; refreshed on every card and after every answer.
+    @Published private(set) var progress = ReviewProgress(completed: 0, total: 0, remembered: 0, forgot: 0)
+    /// 1-based position of the card on screen, fixed while it is shown.
+    @Published private(set) var cardPosition = 0
+    @Published private(set) var cardIsRelearn = false
     @Published var typedText = ""
 
     private let environment: AppEnvironment
@@ -106,6 +111,8 @@ final class ReviewViewModel: ObservableObject {
         hadCards = false
         sessionStartedAt = Date()
         answeredCountAtLastReport = 0
+        cardPosition = 0
+        cardIsRelearn = false
         refreshNotificationStatus()
 
         let engine = environment.makeReviewEngine(newPerDay: settings.reviewNewPerDay)
@@ -158,11 +165,19 @@ final class ReviewViewModel: ObservableObject {
         hadCards = true
         shownAt = Date()
         firstActionMs = nil
+        refreshProgress()
+        cardPosition = progress.completed + 1
+        cardIsRelearn = engine?.session.current?.isRelearn ?? false
         cardToken += 1
+    }
+
+    private func refreshProgress() {
+        if let engine { progress = engine.session.progress }
     }
 
     private func showFinished() {
         card = nil
+        refreshProgress()
         var next: String?
         var canMore = false
         if let engine {
@@ -320,6 +335,7 @@ final class ReviewViewModel: ObservableObject {
             if outcome.graduated {
                 graduation = Graduation(vocabularyId: card.vocabularyId, lemma: card.lemma)
             }
+            refreshProgress()
             return true
         } catch {
             logger.error("Review submit failed: \(error)")
@@ -344,8 +360,12 @@ struct ReviewView: View {
                 if let finished = model.finished {
                     FinishedView(model: model, finished: finished)
                 } else if let card = model.card {
-                    ReviewCardView(model: model, card: card)
-                        .id(model.cardToken)
+                    VStack(alignment: .leading, spacing: 16) {
+                        ReviewProgressHeader(position: model.cardPosition, isRelearn: model.cardIsRelearn,
+                                             progress: model.progress)
+                        ReviewCardView(model: model, card: card)
+                            .id(model.cardToken)
+                    }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -389,7 +409,7 @@ private struct ReviewCardView: View {
         VStack(alignment: .leading, spacing: 16) {
             if let sentence = card.sentence {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(attributed(sentence))
+                    Text(ReviewSentenceText.attributed(sentence))
                         .font(.title3)
                         .fixedSize(horizontal: false, vertical: true)
                     if let app = card.sourceApplication, !app.isEmpty {
@@ -412,15 +432,6 @@ private struct ReviewCardView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func attributed(_ sentence: ReviewSentence) -> AttributedString {
-        var text = AttributedString(sentence.before)
-        var focus = AttributedString(sentence.focus)
-        focus.font = .title3.bold()
-        text += focus
-        text += AttributedString(sentence.after)
-        return text
-    }
-
     private var question: some View {
         Text("What does “\(card.lemma)” mean?").font(.headline)
     }
@@ -430,33 +441,37 @@ private struct ReviewCardView: View {
     private var choiceBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             question
-            VStack(spacing: 8) {
-                ForEach(card.choices.indices, id: \.self) { index in
-                    Button { model.pick(index) } label: {
-                        HStack {
-                            Text("\(index + 1)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 16)
-                            Text(card.choices[index])
-                            Spacer()
+            // 2×2 grid in reading order: 1 2 / 3 4. Each row is as tall as its taller tile.
+            VStack(spacing: 10) {
+                ForEach(Array(stride(from: 0, to: card.choices.count, by: 2)), id: \.self) { row in
+                    HStack(spacing: 10) {
+                        ForEach(row..<min(row + 2, card.choices.count), id: \.self) { index in
+                            choiceTile(index)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if row + 1 >= card.choices.count {
+                            Color.clear.frame(maxWidth: .infinity)
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .tint(choiceTint(index))
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             actions
         }
     }
 
-    private func choiceTint(_ index: Int) -> Color? {
-        guard case .revealed(.choice(let picked)) = model.stage else { return nil }
-        if index == card.correctChoiceIndex { return .green }
-        if index == picked { return .red }
-        return nil
+    private func choiceTile(_ index: Int) -> some View {
+        Button { model.pick(index) } label: {
+            Text(card.choices[index])
+        }
+        .buttonStyle(ChoiceTileStyle(number: index + 1, state: choiceState(index)))
+        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+    }
+
+    private func choiceState(_ index: Int) -> ChoiceTileState {
+        guard case .revealed(.choice(let picked)) = model.stage else { return .idle }
+        if index == card.correctChoiceIndex { return .correct }
+        if index == picked { return .wrong }
+        return .dimmed
     }
 
     // MARK: Typing

@@ -858,13 +858,17 @@ points, badges, level-ups or celebration/guilt messaging).
   word can be located in it. Contexts rotate across the word's recorded
   occurrences; a long context is trimmed to the sentence containing the word (about
   300 characters). If the word has no recorded context, or cannot be located in the
-  one chosen, **no sentence is shown** in any mode (never unrelated text).
+  one chosen, **no sentence is shown** in any mode (never unrelated text). The
+  reviewed term (or its blank) stands out in the sentence: accent colour, bold, and
+  — when not blanked — underlined on a light accent background.
 - The meaning used is the one from **that sentence's own cached analysis**, falling
   back to the vocabulary meaning when that is missing or blank. No network call is made.
 - **Boxes 1–2: choice** — pick the meaning among the correct one and three
   distractors taken from other vocabulary. Picking an option grades automatically;
   a wrong pick or "Don't know" is *forgot*. Distractors prefer the same vocabulary
-  type, then the nearest CEFR level; all four meanings are distinct.
+  type, then the nearest CEFR level; all four meanings are distinct. The options are
+  a 2×2 grid of tall numbered tiles (keys 1–4 in reading order); once answered, the
+  correct tile turns green and a wrong pick red.
 - **Boxes 3–5: typing** — a cloze sentence with the word blanked (every occurrence
   in the excerpt, so the sentence never shows the answer), plus a hint (the meaning
   and the first letter of each word).
@@ -887,6 +891,11 @@ points, badges, level-ups or celebration/guilt messaging).
   lookup count, then most recently seen.
 - A card answered *forgot* returns **once** at the end of the same session; the
   relearn answer is logged but does not change box or due date.
+- A progress line above each card shows its position and the session total
+  ("3 / 12"; the total grows when a forgotten card is re-queued or more words are
+  added), a *Relearn* tag on repeats, a thin progress bar, and the session's
+  remembered / forgot count of **first answers** (relearn repeats are not scored).
+  Added at the user's request (2026-12-16); the end screen still shows no stats.
 - The end screen reads "Done for now" (or "Nothing to review right now" when there
   was nothing to review) with the next due count, plus "Learn 10 more new words"
   while eligible words remain; no stats, streaks or celebration.
