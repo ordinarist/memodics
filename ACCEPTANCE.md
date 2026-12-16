@@ -9,7 +9,7 @@ Status legend:
 - **BLOCKED** — constrained by a genuine macOS limitation; the supported fallback used
   is documented.
 
-Automated suite: **59 tests, 0 failures** (`swift test`). Build: clean, zero warnings
+Automated suite: **190 tests, 0 failures** (`swift test`). Build: clean, zero warnings
 (`swift build`). App launches as an accessory process and as a signed `.app` bundle
 without crashing.
 
@@ -103,6 +103,26 @@ Real-clipboard round-trip of all item types is implemented in `NSPasteboardAdapt
 | Lookup counts remain | PASS | Column persisted. |
 | Cache remains | PASS | `sentence_cache` on disk. |
 | History remains | PASS | `lookup` / `vocabulary_occurrence` on disk. |
+
+---
+
+## Vocabulary Review (SPEC §30)
+
+Core rules are covered by automated tests. The two app-level rows (native
+notification, review window) have not been click-tested yet — see the manual
+scripts in the Task 11/12 notes.
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Schedule intervals (1/3/7/16/35) and 04:00 rollover | PASS | `LeitnerScheduleTests`. |
+| Answers never touch lookup count / last seen / status | PASS | `ReviewServiceTests`. |
+| Meaning is the one from the shown sentence | PASS | `ReviewContextTests`. |
+| Card modes per box and self-grade fallback | PASS | `ReviewCardBuilderTests`. |
+| Typed answers (exact, almost, wrong) | PASS | `AnswerCheckerTests`. |
+| Relearn once, learn-more, new-card limit | PASS | `ReviewSessionTests`, `ReviewEngineTests`. |
+| Reminder rules (cap, gap, hours, snooze, quiet after session) | PASS | `ReminderPolicyTests`. |
+| Notification banner + Review now / Later actions | READY | Manual check pending (see Task 11/12 manual scripts). Needs the app installed in an Applications folder. |
+| Review window flows (choice, typing, graduation, end screen) | READY | Manual check pending (see Task 11/12 manual scripts). |
 
 ---
 

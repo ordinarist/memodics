@@ -658,7 +658,7 @@ Do NOT implement:
 - social features;
 - shared vocabulary;
 - multiplayer;
-- spaced repetition;
+- spaced repetition (added post-MVP as Vocabulary Review — see §30);
 - gamification;
 - payment/subscription;
 - web dashboard;
@@ -827,3 +827,95 @@ Build
 ```
 
 The implementation must be tested against actual macOS behavior, not only mocked APIs.
+
+---
+
+# 30. Vocabulary Review (post-MVP)
+
+Spaced review of the user's own `learning` vocabulary, built from the real
+sentences they were reading when they looked each word up. This amends the §25
+exclusion of spaced repetition; **gamification stays excluded** (no streaks,
+points, badges, level-ups or celebration/guilt messaging).
+
+## Schedule (Leitner)
+
+- Five boxes with intervals 1 / 3 / 7 / 16 / 35 days (box 1 → 1 day … box 5 → 35 days).
+- *Remembered* moves a card up one box (due = review day + the new box's interval).
+  *Forgot* returns it to box 1, due the next day, and counts a lapse.
+- Review days roll over at **04:00 local time**: a card due on day D is available
+  from 04:00 on D, so a 23:30 session still counts as the same day.
+- Only cards that are due can be reviewed; there is no reviewing ahead.
+- Only `learning` vocabulary is reviewed. `understood` items are excluded from the
+  queue but their card is kept. Re-marking an understood word as learning resets
+  its card to box 1, due now.
+- A *remembered* answer while already in box 5 is a **graduation**: the card stays
+  in box 5 (due +35 days) and the app **suggests** "Mark as understood". It is never
+  automatic; "Keep reviewing" leaves the card in box 5.
+
+## Cards
+
+- Every card shows a real context sentence and its source application. Contexts
+  rotate across the word's recorded occurrences; a long context is trimmed to the
+  sentence containing the word (about 300 characters).
+- The meaning used is the one from **that sentence's own cached analysis**, falling
+  back to the vocabulary meaning. No network call is made.
+- **Boxes 1–2: choice** — pick the meaning among the correct one and three
+  distractors taken from other vocabulary. Picking an option grades automatically;
+  a wrong pick or "Don't know" is *forgot*.
+- **Boxes 3–5: typing** — a cloze sentence with the word blanked, plus a hint
+  (the meaning and the first letter of each word). If the word cannot be located in
+  the context, no sentence is shown, only the hint and the input.
+- **Self-grade fallback** ("Show answer" → Forgot / Remembered) when fewer than
+  three usable distractors exist.
+- **Typed answers** are normalized (case, whitespace, curly quotes, trailing
+  punctuation) and compared with the lemma and every recorded surface form:
+  exact match is *correct*; edit distance 1 for answers of 5+ characters is
+  *almost* (Remembered preselected); anything else is *wrong* (Forgot preselected).
+  The user can override a non-exact grade.
+
+## Sessions and limits
+
+- Queue: due cards (most overdue first), then new words.
+- A word becomes a card when it is **first answered**; quitting before answering
+  costs nothing. A new word's first answer is treated as box 1.
+- New words per day: default 10, configurable 0–50 in Settings, counted per review
+  day. Due cards are never capped. "Learn 10 more new words" on the end screen adds
+  10 beyond the daily limit while eligible words remain. New words are ordered by
+  lookup count, then most recently seen.
+- A card answered *forgot* returns **once** at the end of the same session; the
+  relearn answer is logged but does not change box or due date.
+- The end screen reads "Done for now" with the next due count; nothing else.
+- Every answer is persisted immediately (`review_card`, `review_log`), so a session
+  can be abandoned at any time. The log keeps enough detail to switch scheduler later.
+
+## Invariants
+
+- Review **never** changes `lookup_count`, `last_seen_at`, highlighting or
+  `status`. The only exception is the explicit "Mark as understood" action, which
+  uses the existing understood flow. Lookups never change the review schedule.
+- Review makes **no network call** and works fully offline.
+
+## Reminders
+
+A reminder is sent only when **all** hold: reminders are enabled (default on);
+there are cards to review now (due cards plus new words still allowed today);
+the time is within active hours (default 09:00–22:00); fewer than 3 reminders have
+been sent today; at least 3 hours have passed since the previous one; the user has
+not snoozed ("Later" snoozes 1 hour); and no review session ended within the last
+hour and the review window is not open. Evaluation runs about every 15 minutes and
+on wake from sleep.
+
+The native notification reads "Memodics" with the body
+`N cards to review · about M min` (about 20 seconds per card) and the actions
+**Review now** (also a plain click) and **Later**. If notification permission is
+missing the app says so (menu and review window) instead of pretending.
+
+## Entry points
+
+The reminder notification, the **Review (N)…** item in the menu-bar menu, and the
+same item in the menu shown when the app is re-opened (e.g. from Spotlight). There
+is no review hotkey; ⌥⌘L remains the lookup hotkey.
+
+## Planned (not built)
+
+A small desktop widget showing review counts is planned as future work.

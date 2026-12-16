@@ -12,7 +12,7 @@ criterion to its verification status. `README.md` has user/build docs.
 
 ```bash
 swift build                              # build library + executable
-swift test                               # full suite (currently 96 tests)
+swift test                               # full suite (currently 190 tests)
 swift test --filter LookupPipelineTests  # one test class
 swift run Memodics                        # run the menu-bar app (dev)
 ./scripts/build-app.sh release           # assemble signed build/Memodics.app
@@ -26,7 +26,8 @@ churn; SQLite is the system `sqlite3` (linked in `MemodicsCore`), no external de
 - `Sources/MemodicsCore/` — AppKit-free, fully unit-tested logic: `Text/`
   (normalizer, cache key, qualifier), `Database/` (SQLite wrapper + `Schema`
   migrations), `Models/`, `Services/` (cache, vocabulary, history, `HighlightLevel`,
-  `LookupPipeline`), `Translation/` (provider protocol, parser, mock + LLM provider),
+  `LookupPipeline`), `Review/` (Leitner schedule, review service, card builder,
+  answer checker, session, engine, reminder policy), `Translation/` (provider protocol, parser, mock + LLM provider),
   `Platform/` (`PasteboardProviding` + `ClipboardExtractor`).
 - `Sources/Memodics/` — thin macOS layer (AppKit/SwiftUI): accessibility, clipboard
   adapter, selection, hotkey, menu bar, popup, dashboard/settings, `AppDelegate`.
@@ -40,6 +41,14 @@ Data path: `~/Library/Application Support/Memodics/memodics.sqlite`.
   that way — put testable logic in Core behind protocols, not in the app target.
 - **The AppKit layer is deliberately thin** and verified by building + launching
   (it can't be unit-tested headlessly). Don't move business logic into it.
+- Native notifications need the app installed in an Applications folder (registered
+  with LaunchServices); `/tmp` or build-folder launches are rejected by usernoted.
+  `./scripts/build-app.sh` leaves `build/Memodics.app` registered as a duplicate
+  bundle id — after installing, unregister it with
+  `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/Memodics.app`.
+  Each ad-hoc rebuild also requires re-granting Accessibility.
+- Review is **never** allowed to change `lookup_count`, `last_seen_at`, highlighting
+  or `status` (SPEC §30); graduation only *suggests* "understood". No review hotkey.
 - Selection is **on-demand** (global hotkey ⌥⌘L / menu item), not auto-detected —
   a documented macOS limitation (see README "Why a hotkey"). Don't "fix" this by
   faking a selection-changed observer.
