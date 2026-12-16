@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MemodicsCore
 
 /// Lazily-created window hosting the vocabulary dashboard. SPEC §19.
 @MainActor
@@ -61,5 +62,59 @@ final class SettingsWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Window that closes on Esc even when no SwiftUI shortcut claims the key.
+private final class ReviewWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) {
+        performClose(sender)
+    }
+}
+
+/// Hosts the review window. A session starts fresh each time the window is
+/// (re)opened; re-showing an already-open window just brings it to the front.
+@MainActor
+final class ReviewWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private let model: ReviewViewModel
+    private let onSessionEnded: () -> Void
+
+    init(environment: AppEnvironment,
+         settings: SettingsStore,
+         notificationsAllowed: @escaping () -> Bool?,
+         onOpenNotificationSettings: @escaping () -> Void,
+         onSessionEnded: @escaping () -> Void,
+         logger: Logging) {
+        self.model = ReviewViewModel(environment: environment, settings: settings,
+                                     notificationsAllowed: notificationsAllowed,
+                                     onOpenNotificationSettings: onOpenNotificationSettings,
+                                     logger: logger)
+        self.onSessionEnded = onSessionEnded
+        super.init()
+    }
+
+    var isOpen: Bool { (window?.isVisible ?? false) || (window?.isMiniaturized ?? false) }
+
+    func show() {
+        if !isOpen { model.start() }
+        if window == nil {
+            let view = ReviewView(model: model, onClose: { [weak self] in self?.window?.performClose(nil) })
+            let hosting = NSHostingController(rootView: view)
+            let win = ReviewWindow(contentViewController: hosting)
+            win.title = "Memodics — Review"
+            win.setContentSize(NSSize(width: 560, height: 440))
+            win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            win.isReleasedWhenClosed = false
+            win.delegate = self
+            win.center()
+            window = win
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if model.answeredCount > 0 { onSessionEnded() }
     }
 }

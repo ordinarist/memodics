@@ -12,6 +12,7 @@ final class AppEnvironment {
     let cache: CacheService
     let vocabulary: VocabularyService
     let history: LookupHistoryService
+    let review: ReviewService
     private(set) var pipeline: LookupPipeline
 
     private let settings: SettingsStore
@@ -24,8 +25,14 @@ final class AppEnvironment {
         self.cache = CacheService(database: database)
         self.vocabulary = VocabularyService(database: database)
         self.history = LookupHistoryService(database: database)
+        self.review = ReviewService(database: database)
         self.pipeline = AppEnvironment.makePipeline(settings: settings, cache: cache,
                                                     vocabulary: vocabulary, history: history)
+    }
+
+    /// A fresh review engine for one review session. Local-only; never touches the network.
+    func makeReviewEngine(newPerDay: Int) -> ReviewEngine {
+        ReviewEngine(review: review, vocabulary: vocabulary, newPerDay: max(0, newPerDay))
     }
 
     /// Recreate the pipeline with a provider built from current settings.

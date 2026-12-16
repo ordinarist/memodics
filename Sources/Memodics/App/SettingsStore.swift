@@ -16,6 +16,7 @@ final class SettingsStore: ObservableObject {
         static let targetLanguage = "targetLanguage"
         static let maxCharacters = "maxCharacters"
         static let launchAtLogin = "launchAtLogin"
+        static let reviewNewPerDay = "reviewNewPerDay"
     }
 
     static let defaultEndpoint = "https://api.openai.com/v1/chat/completions"
@@ -44,6 +45,9 @@ final class SettingsStore: ObservableObject {
     @Published var maxCharacters: Int { didSet { defaults.set(maxCharacters, forKey: Keys.maxCharacters) } }
     @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
 
+    /// New words introduced into review per day (Settings UI comes later).
+    @Published var reviewNewPerDay: Int { didSet { defaults.set(reviewNewPerDay, forKey: Keys.reviewNewPerDay) } }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.detectionEnabled = defaults.object(forKey: Keys.detectionEnabled) as? Bool ?? true
@@ -58,6 +62,7 @@ final class SettingsStore: ObservableObject {
         self.targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? "Vietnamese"
         self.maxCharacters = defaults.object(forKey: Keys.maxCharacters) as? Int ?? 4000
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
+        self.reviewNewPerDay = defaults.object(forKey: Keys.reviewNewPerDay) as? Int ?? 10
     }
 
     /// Load the API key from the Keychain off the main thread so a Keychain
