@@ -78,7 +78,7 @@ These are hard rules. Violating them is a correctness failure, not a style choic
 - **Cached content works offline** — repeated lookups display cached translation + analysis and still increment lookup counts without any network call.
 - **Local-only, private.** No accounts, no cloud sync, no telemetry, no uploading reading history. Only the currently-processed text may be sent to the configured provider.
 - **Never fake macOS capabilities.** If Accessibility permission is missing, detect it, surface status in the menu bar, and offer to open System Settings — do not pretend the API works.
-- **Understood vocabulary is never deleted** — it stays in the DB with its history and count, just stops being highlighted.
+- **Understood vocabulary is never deleted** (sole exception: the one-time schema-v4 purge of non-English vocabulary, SPEC §31) — it stays in the DB with its history and count, just stops being highlighted.
 - See SPEC §25 for the MVP exclusion list (no spaced repetition, gamification, browser extension, etc.).
 
 ## Core architecture

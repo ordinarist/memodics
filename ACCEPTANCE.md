@@ -134,7 +134,7 @@ steps are listed under *Interactive verification steps → Vocabulary Review* be
 | Mixed text keeps English items only | PASS | `LookupPipelineTests`, `EnglishVocabularyTests`. |
 | Cached non-English analysis is ignored | PASS | `LookupPipelineTests`. |
 | Prompt asks for English-only vocabulary | PASS | `LLMTranslationProviderTests`. |
-| Existing non-English words purged once, backup first | PASS | `DatabaseTests`. |
+| Existing non-English words, their non-English occurrences, and words that only came from them purged once, backup first | PASS | `DatabaseTests`. |
 | Japanese selection in a real app shows translation only | READY | Manual check pending (step 19 below). |
 
 ---

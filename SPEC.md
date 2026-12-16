@@ -948,7 +948,9 @@ counted, highlighted, listed in the dashboard, used for the level estimate and
 reviewed. Non-English items are dropped before they reach the vocabulary tables.
 
 **Guard rule.** A vocabulary item is English when its lemma contains at least one
-letter and every letter is Latin script. A "letter" is a Unicode scalar whose general
+letter and every letter is Latin script; the lookup pipeline requires both the lemma and
+the surface form to pass. The v4 migration checks stored lemmas and stored occurrence
+surface forms. A "letter" is a Unicode scalar whose general
 category is uppercase, lowercase, titlecase or other letter; modifier letters, marks,
 digits, spaces, punctuation and symbols (such as "→") are ignored. Latin-script ranges:
 U+0041–U+005A, U+0061–U+007A, U+00C0–U+024F, U+1E00–U+1EFF and U+FB00–U+FB06. There is
@@ -958,12 +960,18 @@ no statistical language detection.
 rule is the safety net when the provider returns others anyway (including from an old
 cached analysis).
 
-**Mixed text** (for example Japanese with an English phrase inside) keeps only its
-English items.
+**Mixed text** (for example English text with a quoted Japanese phrase) keeps only its
+English items. Japanese (or other non-English) text with English words inside is treated
+as non-English: translated, no vocabulary.
 
 **Migration.** Schema v4 removes the non-English vocabulary already stored, once,
-together with its occurrences, review cards and review logs. Lookup history and the
-sentence cache are kept. Before migrating an existing database the app writes an
+together with its occurrences, review cards and review logs. It also removes occurrences
+whose surface form is not Latin script (for example a Japanese loanword the model gave
+an English lemma), and any word whose only occurrences were such; words that had no
+occurrences to begin with are kept, and surviving words keep their lookup counts. The
+purge includes non-English items marked understood. This is a one-time exception to §11,
+approved by the user on 2026-12-16, and §31 grants no general permission to delete
+vocabulary. Lookup history and the sentence cache are kept. Before migrating an existing database the app writes an
 automatic backup next to it, named `<database path without extension>-pre-v<target
 version>-backup.sqlite` (for example `memodics-pre-v4-backup.sqlite`); an existing
 backup is never overwritten, and if the backup fails the migration does not run.
