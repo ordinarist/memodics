@@ -86,4 +86,7 @@ enum Schema {
     );
     CREATE INDEX idx_review_log_vocabulary ON review_log(vocabulary_id);
     """
+
+    // Version 4 has no DDL: it is a data-only migration (purge non-English vocabulary,
+    // SPEC §31), implemented in `Database.applyMigration`, after an automatic backup.
 }

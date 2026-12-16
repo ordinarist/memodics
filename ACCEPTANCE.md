@@ -9,7 +9,7 @@ Status legend:
 - **BLOCKED** — constrained by a genuine macOS limitation; the supported fallback used
   is documented.
 
-Automated suite: **203 tests, 0 failures** (`swift test`). Build: clean, zero warnings
+Automated suite: **214 tests, 0 failures** (`swift test`). Build: clean, zero warnings
 (`swift build`). App launches as an accessory process and as a signed `.app` bundle
 without crashing.
 
@@ -126,6 +126,19 @@ steps are listed under *Interactive verification steps → Vocabulary Review* be
 
 ---
 
+## English-Only Vocabulary (SPEC §31)
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Non-English selection is translated, no vocabulary stored | PASS | `LookupPipelineTests`. |
+| Mixed text keeps English items only | PASS | `LookupPipelineTests`, `EnglishVocabularyTests`. |
+| Cached non-English analysis is ignored | PASS | `LookupPipelineTests`. |
+| Prompt asks for English-only vocabulary | PASS | `LLMTranslationProviderTests`. |
+| Existing non-English words purged once, backup first | PASS | `DatabaseTests`. |
+| Japanese selection in a real app shows translation only | READY | Manual check pending (step 19 below). |
+
+---
+
 ## Interactive verification steps (to move READY → confirmed)
 
 1. `./scripts/build-app.sh release` then `open build/Memodics.app`.
@@ -193,3 +206,8 @@ space, so always write `"$DB"` in quotes).
 
 Clean up afterwards with
 `defaults delete com.memodics.app reviewReminderStartHour reviewReminderEndHour reviewReminderState`.
+
+### English-Only Vocabulary (SPEC §31)
+
+19. Select Japanese text in Slack or Chrome and press **⌥⌘L**. The popup shows a Vietnamese
+    translation with no vocabulary list, and the Dashboard gains no new word.

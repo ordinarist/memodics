@@ -21,6 +21,8 @@ actively looking up is sent to the translation provider you configure.
 
 - 🔎 **Translate any selection** — a word, a sentence, or a paragraph, from any app.
 - 🧠 **Remembers everything** — every lookup is stored with its full context.
+- 🌐 **Any language in, English words out** — any selected language is translated,
+  but only English words are kept for learning.
 - 🎯 **Adaptive highlighting** — vocabulary gets visually stronger the more you
   encounter it (bucketed, not linear); *understood* words stop highlighting.
 - 🗂 **Vocabulary dashboard** — searchable, filterable, with real historical

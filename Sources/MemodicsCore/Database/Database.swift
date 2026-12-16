@@ -59,13 +59,19 @@ public struct Row {
 public final class Database {
 
     /// Bump this and add a migration block whenever the schema changes.
-    public static let currentSchemaVersion: Int32 = 3
+    public static let currentSchemaVersion: Int32 = 4
 
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.memodics.database")
     /// Set on `queue` so code already running on it (a `transaction` body) runs inline
     /// instead of re-entering `queue.sync`, which would deadlock.
     private let queueKey = DispatchSpecificKey<UInt8>()
+
+    /// Where the pre-migration backup of the database at `path` is written:
+    /// `<path without extension>-pre-v<targetVersion>-backup.sqlite`, next to the database.
+    public static func backupPath(forDatabaseAt path: String, targetVersion: Int32) -> String {
+        (path as NSString).deletingPathExtension + "-pre-v\(targetVersion)-backup.sqlite"
+    }
 
     // MARK: - Lifecycle
 
@@ -81,7 +87,7 @@ public final class Database {
         queue.setSpecific(key: queueKey, value: 1)
         try unsafeExecute("PRAGMA foreign_keys = ON;")
         try unsafeExecute("PRAGMA journal_mode = WAL;")
-        try migrate()
+        try migrate(path: path)
     }
 
     /// Convenience for an ephemeral in-memory database (tests).
@@ -101,15 +107,32 @@ public final class Database {
         }
     }
 
-    private func migrate() throws {
+    private func migrate(path: String) throws {
         try serialized {
             var version = Int32((try? unsafeQueryScalarInt("PRAGMA user_version")) ?? 0)
+            if version >= 1, version < Database.currentSchemaVersion {
+                try backUpBeforeMigrating(path: path)
+            }
             while version < Database.currentSchemaVersion {
                 let next = version + 1
                 try applyMigration(version: next)
                 try unsafeExecute("PRAGMA user_version = \(next);")
                 version = next
             }
+        }
+    }
+
+    /// Writes a consistent copy of an existing on-disk database next to it before it is
+    /// migrated (`VACUUM INTO`). Never overwrites an existing backup. A failure throws, so
+    /// no migration runs without its safety copy.
+    private func backUpBeforeMigrating(path: String) throws {
+        guard !path.isEmpty, path != ":memory:" else { return }
+        let backup = Database.backupPath(forDatabaseAt: path, targetVersion: Database.currentSchemaVersion)
+        guard !FileManager.default.fileExists(atPath: backup) else { return }
+        let stmt = try unsafePrepare("VACUUM INTO ?", [.text(backup)])
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw DatabaseError.stepFailed(lastErrorMessage(), sql: "VACUUM INTO backup")
         }
     }
 
@@ -121,8 +144,24 @@ public final class Database {
             try unsafeExecute(Schema.v2)
         case 3:
             try unsafeExecute(Schema.v3)
+        case 4:
+            try purgeNonEnglishVocabulary()
         default:
             break
+        }
+    }
+
+    /// v4 is data-only: delete vocabulary whose lemma is not Latin script (SPEC §31).
+    /// Cascades remove their occurrences, review cards and review logs; lookups and the
+    /// sentence cache are untouched. Idempotent.
+    private func purgeNonEnglishVocabulary() throws {
+        let rows = try query("SELECT id, lemma FROM vocabulary") { ($0.int(0), $0.string(1)) }
+        let doomed = rows.filter { !EnglishVocabulary.isLatinScript($0.1) }.map { $0.0 }
+        guard !doomed.isEmpty else { return }
+        try transaction {
+            for id in doomed {
+                try run("DELETE FROM vocabulary WHERE id = ?", [.int(id)])
+            }
         }
     }
 

@@ -12,7 +12,7 @@ criterion to its verification status. `README.md` has user/build docs.
 
 ```bash
 swift build                              # build library + executable
-swift test                               # full suite (currently 203 tests)
+swift test                               # full suite (currently 214 tests)
 swift test --filter LookupPipelineTests  # one test class
 swift run Memodics                        # run the menu-bar app (dev)
 ./scripts/build-app.sh release           # assemble signed build/Memodics.app
@@ -24,7 +24,7 @@ churn; SQLite is the system `sqlite3` (linked in `MemodicsCore`), no external de
 ## Layout
 
 - `Sources/MemodicsCore/` — AppKit-free, fully unit-tested logic: `Text/`
-  (normalizer, cache key, qualifier), `Database/` (SQLite wrapper + `Schema`
+  (normalizer, cache key, qualifier, English-only guard), `Database/` (SQLite wrapper + `Schema`
   migrations), `Models/`, `Services/` (cache, vocabulary, history, `HighlightLevel`,
   `LookupPipeline`), `Review/` (Leitner schedule, review service, card builder,
   answer checker, session, engine, reminder policy), `Translation/` (provider protocol, parser, mock + LLM provider),
@@ -52,6 +52,9 @@ Data path: `~/Library/Application Support/Memodics/memodics.sqlite`.
 - Selection is **on-demand** (global hotkey ⌥⌘L / menu item), not auto-detected —
   a documented macOS limitation (see README "Why a hotkey"). Don't "fix" this by
   faking a selection-changed observer.
+- Only English becomes vocabulary (SPEC §31): any language is translated, but
+  `EnglishVocabulary` drops non-Latin-script items in `LookupPipeline` and the prompt
+  asks for English-only vocabulary. No language setting.
 - Original phased order (for reference): `SPEC.md` §28.
 
 ## What the product is

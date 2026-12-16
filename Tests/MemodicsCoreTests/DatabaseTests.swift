@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 @testable import MemodicsCore
 
 final class DatabaseTests: XCTestCase {
@@ -42,7 +43,7 @@ final class DatabaseTests: XCTestCase {
 
     func testSchemaV2AddsCefrColumn() throws {
         let db = try Database.inMemory()
-        XCTAssertEqual(db.schemaVersion, 3)
+        XCTAssertEqual(db.schemaVersion, Database.currentSchemaVersion)
         try db.run("""
             INSERT INTO vocabulary (lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at, cefr)
             VALUES ('x', 'word', 'm', 't', 0, 'learning', 0, 0, 'b1')
@@ -63,7 +64,7 @@ final class DatabaseTests: XCTestCase {
 
     func testSchemaV3CreatesReviewTables() throws {
         let db = try Database.inMemory()
-        XCTAssertEqual(db.schemaVersion, 3)
+        XCTAssertEqual(db.schemaVersion, Database.currentSchemaVersion)
         let tables = try db.tableNames()
         XCTAssertTrue(tables.contains("review_card"))
         XCTAssertTrue(tables.contains("review_log"))
@@ -124,7 +125,10 @@ final class DatabaseTests: XCTestCase {
 
     func testV2DatabaseMigratesToV3KeepingRows() throws {
         let path = NSTemporaryDirectory() + "memodics-v2-\(UUID().uuidString).sqlite"
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: Database.backupPath(forDatabaseAt: path, targetVersion: Database.currentSchemaVersion))
+        }
         let first = try Database(path: path)
         // Simulate a v2 database: drop the v3 tables and rewind the version.
         try first.execute("DROP TABLE review_log; DROP TABLE review_card; PRAGMA user_version = 2;")
@@ -133,11 +137,114 @@ final class DatabaseTests: XCTestCase {
             VALUES ('keep', 'word', 'm', 't', 7, 'understood', 1, 2)
             """)
         let reopened = try Database(path: path)
-        XCTAssertEqual(reopened.schemaVersion, 3)
+        XCTAssertEqual(reopened.schemaVersion, Database.currentSchemaVersion)
         XCTAssertTrue(try reopened.tableNames().contains("review_card"))
         let row = try reopened.query("SELECT lookup_count, status FROM vocabulary WHERE lemma = 'keep'") {
             ($0.intValue(0), $0.string(1)) }.first
         XCTAssertEqual(row?.0, 7)
         XCTAssertEqual(row?.1, "understood")
+    }
+
+    // MARK: - v4: English-only vocabulary purge + backup
+
+    func testBackupPathSitsNextToTheDatabase() {
+        XCTAssertEqual(Database.backupPath(forDatabaseAt: "/x/Memodics/memodics.sqlite", targetVersion: 4),
+                       "/x/Memodics/memodics-pre-v4-backup.sqlite")
+    }
+
+    private func insertVocabulary(_ db: Database, _ lemma: String) throws -> Int64 {
+        try db.run("""
+            INSERT INTO vocabulary (lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at)
+            VALUES (?, 'word', 'm', 't', 1, 'learning', 0, 0)
+            """, [.text(lemma)])
+    }
+
+    private func readOnlyScalar(_ path: String, _ sql: String) throws -> Int {
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(handle, sql, -1, &stmt, nil), SQLITE_OK)
+        defer { sqlite3_finalize(stmt) }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    func testV3DatabaseMigratesToV4PurgingNonEnglishVocabulary() throws {
+        let path = NSTemporaryDirectory() + "memodics-v3-\(UUID().uuidString).sqlite"
+        let backup = Database.backupPath(forDatabaseAt: path, targetVersion: 4)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: backup)
+        }
+        let first = try Database(path: path)
+        try first.execute("PRAGMA user_version = 3;")
+        let withdrawId = try insertVocabulary(first, "withdraw")
+        _ = try insertVocabulary(first, "value→meaning mapping")
+        _ = try insertVocabulary(first, "café")
+        let japaneseId = try insertVocabulary(first, "送信")
+        _ = try insertVocabulary(first, "공부")
+        let lookupId = try first.run("""
+            INSERT INTO lookup (selected_text, normalized_text, source_application, context, translation, created_at)
+            VALUES ('s', 's', 'app', 'c', 't', 0)
+            """)
+        for vid in [withdrawId, japaneseId] {
+            try first.run("""
+                INSERT INTO vocabulary_occurrence (vocabulary_id, lookup_id, surface_form, context, created_at)
+                VALUES (?, ?, 'f', 'c', 0)
+                """, [.int(vid), .int(lookupId)])
+        }
+        try first.run("""
+            INSERT INTO review_card (vocabulary_id, box, due_at, introduced_at) VALUES (?, 1, 0, 0)
+            """, [.int(japaneseId)])
+        try first.run("""
+            INSERT INTO review_log (vocabulary_id, reviewed_at, mode, result, auto_graded, box_before, box_after)
+            VALUES (?, 0, 'choice', 'remembered', 1, 1, 2)
+            """, [.int(japaneseId)])
+
+        let reopened = try Database(path: path)
+        XCTAssertEqual(reopened.schemaVersion, 4)
+        XCTAssertEqual(Set(try reopened.query("SELECT lemma FROM vocabulary") { $0.string(0) }),
+                       ["withdraw", "value→meaning mapping", "café"])
+        XCTAssertEqual(try reopened.query("SELECT vocabulary_id FROM vocabulary_occurrence") { $0.intValue(0) },
+                       [Int(withdrawId)])
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM lookup"), 1)
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM review_card"), 0)
+        XCTAssertEqual(try reopened.queryScalarInt("SELECT COUNT(*) FROM review_log"), 0)
+    }
+
+    func testMigratingAnExistingDatabaseWritesABackupFirst() throws {
+        let path = NSTemporaryDirectory() + "memodics-backup-\(UUID().uuidString).sqlite"
+        let backup = Database.backupPath(forDatabaseAt: path, targetVersion: 4)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: backup)
+        }
+        let first = try Database(path: path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup), "a fresh database needs no backup")
+        try first.execute("PRAGMA user_version = 3;")
+        _ = try insertVocabulary(first, "送信")
+
+        let reopened = try Database(path: path)
+        XCTAssertEqual(reopened.schemaVersion, 4)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backup))
+        XCTAssertEqual(try readOnlyScalar(backup, "PRAGMA user_version"), 3)
+        XCTAssertEqual(try readOnlyScalar(backup, "SELECT COUNT(*) FROM vocabulary WHERE lemma = '送信'"), 1)
+    }
+
+    func testExistingBackupIsNotOverwritten() throws {
+        let path = NSTemporaryDirectory() + "memodics-keep-\(UUID().uuidString).sqlite"
+        let backup = Database.backupPath(forDatabaseAt: path, targetVersion: 4)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: backup)
+        }
+        let first = try Database(path: path)
+        try first.execute("PRAGMA user_version = 3;")
+        try Data("keep".utf8).write(to: URL(fileURLWithPath: backup))
+
+        let reopened = try Database(path: path)
+        XCTAssertEqual(reopened.schemaVersion, 4)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: backup)), Data("keep".utf8))
     }
 }

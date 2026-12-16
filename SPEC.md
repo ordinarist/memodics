@@ -938,3 +938,34 @@ is no review hotkey; ⌥⌘L remains the lookup hotkey.
 ## Planned (not built)
 
 A small desktop widget showing review counts is planned as future work.
+
+# 31. English-Only Vocabulary
+
+Memodics is a tool for learning English. Any selected language is translated: the
+popup, the lookup history, the sentence cache and offline repeat lookups all work for
+non-English text exactly as for English. Only **English** becomes vocabulary — stored,
+counted, highlighted, listed in the dashboard, used for the level estimate and
+reviewed. Non-English items are dropped before they reach the vocabulary tables.
+
+**Guard rule.** A vocabulary item is English when its lemma contains at least one
+letter and every letter is Latin script. A "letter" is a Unicode scalar whose general
+category is uppercase, lowercase, titlecase or other letter; modifier letters, marks,
+digits, spaces, punctuation and symbols (such as "→") are ignored. Latin-script ranges:
+U+0041–U+005A, U+0061–U+007A, U+00C0–U+024F, U+1E00–U+1EFF and U+FB00–U+FB06. There is
+no statistical language detection.
+
+**Prompt rule.** The provider prompt asks for English-only vocabulary items; the guard
+rule is the safety net when the provider returns others anyway (including from an old
+cached analysis).
+
+**Mixed text** (for example Japanese with an English phrase inside) keeps only its
+English items.
+
+**Migration.** Schema v4 removes the non-English vocabulary already stored, once,
+together with its occurrences, review cards and review logs. Lookup history and the
+sentence cache are kept. Before migrating an existing database the app writes an
+automatic backup next to it, named `<database path without extension>-pre-v<target
+version>-backup.sqlite` (for example `memodics-pre-v4-backup.sqlite`); an existing
+backup is never overwritten, and if the backup fails the migration does not run.
+
+There is no language setting.
