@@ -58,4 +58,32 @@ enum Schema {
 
     /// Version 2 — add per-item CEFR level (nullable; backfilled on next lookup).
     static let v2 = "ALTER TABLE vocabulary ADD COLUMN cefr TEXT;"
+
+    /// Version 3 — vocabulary review (Leitner) tables. Additive only.
+    static let v3 = """
+    CREATE TABLE review_card (
+        vocabulary_id    INTEGER PRIMARY KEY REFERENCES vocabulary(id) ON DELETE CASCADE,
+        box              INTEGER NOT NULL,          -- 1..5
+        due_at           REAL NOT NULL,             -- epoch seconds (04:00 of due day)
+        introduced_at    REAL NOT NULL,
+        last_reviewed_at REAL,
+        review_count     INTEGER NOT NULL DEFAULT 0,
+        lapse_count      INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX idx_review_card_due ON review_card(due_at);
+
+    CREATE TABLE review_log (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        vocabulary_id INTEGER NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+        reviewed_at   REAL NOT NULL,
+        mode          TEXT NOT NULL,      -- 'choice' | 'typing' | 'self'
+        result        TEXT NOT NULL,      -- 'remembered' | 'forgot'
+        auto_graded   INTEGER NOT NULL,   -- 1 = app's grade accepted unchanged
+        box_before    INTEGER NOT NULL,
+        box_after     INTEGER NOT NULL,
+        is_relearn    INTEGER NOT NULL DEFAULT 0,
+        response_ms   INTEGER
+    );
+    CREATE INDEX idx_review_log_vocabulary ON review_log(vocabulary_id);
+    """
 }

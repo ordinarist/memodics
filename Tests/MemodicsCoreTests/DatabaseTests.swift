@@ -42,7 +42,7 @@ final class DatabaseTests: XCTestCase {
 
     func testSchemaV2AddsCefrColumn() throws {
         let db = try Database.inMemory()
-        XCTAssertEqual(db.schemaVersion, 2)
+        XCTAssertEqual(db.schemaVersion, 3)
         try db.run("""
             INSERT INTO vocabulary (lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at, cefr)
             VALUES ('x', 'word', 'm', 't', 0, 'learning', 0, 0, 'b1')
@@ -59,5 +59,32 @@ final class DatabaseTests: XCTestCase {
             """)
         let level = try db.query("SELECT cefr FROM vocabulary WHERE lemma = 'y'") { $0.stringOptional(0) }.first ?? nil
         XCTAssertNil(level)
+    }
+
+    func testSchemaV3CreatesReviewTables() throws {
+        let db = try Database.inMemory()
+        XCTAssertEqual(db.schemaVersion, 3)
+        let tables = try db.tableNames()
+        XCTAssertTrue(tables.contains("review_card"))
+        XCTAssertTrue(tables.contains("review_log"))
+    }
+
+    func testV2DatabaseMigratesToV3KeepingRows() throws {
+        let path = NSTemporaryDirectory() + "memodics-v2-\(UUID().uuidString).sqlite"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let first = try Database(path: path)
+        // Simulate a v2 database: drop the v3 tables and rewind the version.
+        try first.execute("DROP TABLE review_log; DROP TABLE review_card; PRAGMA user_version = 2;")
+        try first.run("""
+            INSERT INTO vocabulary (lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at)
+            VALUES ('keep', 'word', 'm', 't', 7, 'understood', 1, 2)
+            """)
+        let reopened = try Database(path: path)
+        XCTAssertEqual(reopened.schemaVersion, 3)
+        XCTAssertTrue(try reopened.tableNames().contains("review_card"))
+        let row = try reopened.query("SELECT lookup_count, status FROM vocabulary WHERE lemma = 'keep'") {
+            ($0.intValue(0), $0.string(1)) }.first
+        XCTAssertEqual(row?.0, 7)
+        XCTAssertEqual(row?.1, "understood")
     }
 }

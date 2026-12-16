@@ -54,7 +54,7 @@ public struct Row {
 public final class Database {
 
     /// Bump this and add a migration block whenever the schema changes.
-    public static let currentSchemaVersion: Int32 = 2
+    public static let currentSchemaVersion: Int32 = 3
 
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.memodics.database")
@@ -110,6 +110,8 @@ public final class Database {
             try unsafeExecute(Schema.v1)
         case 2:
             try unsafeExecute(Schema.v2)
+        case 3:
+            try unsafeExecute(Schema.v3)
         default:
             break
         }
