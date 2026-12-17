@@ -16,6 +16,10 @@ final class SettingsStore: ObservableObject {
         static let targetLanguage = "targetLanguage"
         static let maxCharacters = "maxCharacters"
         static let launchAtLogin = "launchAtLogin"
+        static let reviewNewPerDay = "reviewNewPerDay"
+        static let reviewRemindersEnabled = "reviewRemindersEnabled"
+        static let reviewReminderStartHour = "reviewReminderStartHour"
+        static let reviewReminderEndHour = "reviewReminderEndHour"
     }
 
     static let defaultEndpoint = "https://api.openai.com/v1/chat/completions"
@@ -44,6 +48,23 @@ final class SettingsStore: ObservableObject {
     @Published var maxCharacters: Int { didSet { defaults.set(maxCharacters, forKey: Keys.maxCharacters) } }
     @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
 
+    /// New words introduced into review per day.
+    @Published var reviewNewPerDay: Int { didSet { defaults.set(reviewNewPerDay, forKey: Keys.reviewNewPerDay) } }
+    @Published var reviewRemindersEnabled: Bool { didSet { defaults.set(reviewRemindersEnabled, forKey: Keys.reviewRemindersEnabled) } }
+    /// First hour (local, 0...22) in which reminders may fire. Raising it to or
+    /// past the end hour bumps the end hour so the `[start, end)` window is
+    /// never empty or inverted.
+    @Published var reviewReminderStartHour: Int {
+        didSet {
+            defaults.set(reviewReminderStartHour, forKey: Keys.reviewReminderStartHour)
+            if reviewReminderStartHour >= reviewReminderEndHour {
+                reviewReminderEndHour = min(reviewReminderStartHour + 1, 23)
+            }
+        }
+    }
+    /// Hour (local, exclusive) at which reminders stop.
+    @Published var reviewReminderEndHour: Int { didSet { defaults.set(reviewReminderEndHour, forKey: Keys.reviewReminderEndHour) } }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.detectionEnabled = defaults.object(forKey: Keys.detectionEnabled) as? Bool ?? true
@@ -58,6 +79,22 @@ final class SettingsStore: ObservableObject {
         self.targetLanguage = defaults.string(forKey: Keys.targetLanguage) ?? "Vietnamese"
         self.maxCharacters = defaults.object(forKey: Keys.maxCharacters) as? Int ?? 4000
         self.launchAtLogin = defaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
+        // Stored values may be hand-edited (`defaults write`) and `didSet` doesn't run here, so
+        // clamp to what Settings can represent: an out-of-range hour would trap its Stepper range.
+        let newPerDay = defaults.object(forKey: Keys.reviewNewPerDay) as? Int ?? 10
+        self.reviewNewPerDay = min(max(newPerDay, 0), 50)
+        self.reviewRemindersEnabled = defaults.object(forKey: Keys.reviewRemindersEnabled) as? Bool ?? true
+        let startHour = min(max(defaults.object(forKey: Keys.reviewReminderStartHour) as? Int ?? 9, 0), 22)
+        let endHour = defaults.object(forKey: Keys.reviewReminderEndHour) as? Int ?? 22
+        self.reviewReminderStartHour = startHour
+        self.reviewReminderEndHour = min(max(endHour, startHour + 1), 23)
+    }
+
+    /// Reminder configuration for `ReminderPolicy`.
+    func reminderSettings() -> ReminderSettings {
+        ReminderSettings(enabled: reviewRemindersEnabled,
+                         activeStartHour: reviewReminderStartHour,
+                         activeEndHour: reviewReminderEndHour)
     }
 
     /// Load the API key from the Keychain off the main thread so a Keychain

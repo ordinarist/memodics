@@ -12,7 +12,7 @@ criterion to its verification status. `README.md` has user/build docs.
 
 ```bash
 swift build                              # build library + executable
-swift test                               # full suite (currently 96 tests)
+swift test                               # full suite (currently 216 tests)
 swift test --filter LookupPipelineTests  # one test class
 swift run Memodics                        # run the menu-bar app (dev)
 ./scripts/build-app.sh release           # assemble signed build/Memodics.app
@@ -24,9 +24,10 @@ churn; SQLite is the system `sqlite3` (linked in `MemodicsCore`), no external de
 ## Layout
 
 - `Sources/MemodicsCore/` — AppKit-free, fully unit-tested logic: `Text/`
-  (normalizer, cache key, qualifier), `Database/` (SQLite wrapper + `Schema`
+  (normalizer, cache key, qualifier, English-only guard), `Database/` (SQLite wrapper + `Schema`
   migrations), `Models/`, `Services/` (cache, vocabulary, history, `HighlightLevel`,
-  `LookupPipeline`), `Translation/` (provider protocol, parser, mock + LLM provider),
+  `LookupPipeline`), `Review/` (Leitner schedule, review service, card builder,
+  answer checker, session, engine, reminder policy), `Translation/` (provider protocol, parser, mock + LLM provider),
   `Platform/` (`PasteboardProviding` + `ClipboardExtractor`).
 - `Sources/Memodics/` — thin macOS layer (AppKit/SwiftUI): accessibility, clipboard
   adapter, selection, hotkey, menu bar, popup, dashboard/settings, `AppDelegate`.
@@ -40,9 +41,20 @@ Data path: `~/Library/Application Support/Memodics/memodics.sqlite`.
   that way — put testable logic in Core behind protocols, not in the app target.
 - **The AppKit layer is deliberately thin** and verified by building + launching
   (it can't be unit-tested headlessly). Don't move business logic into it.
+- Native notifications need the app installed in an Applications folder (registered
+  with LaunchServices); `/tmp` or build-folder launches are rejected by usernoted.
+  `./scripts/build-app.sh` leaves `build/Memodics.app` registered as a duplicate
+  bundle id — after running `./scripts/build-app.sh`, unregister the build copy with
+  `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/Memodics.app`.
+  Each ad-hoc rebuild also requires re-granting Accessibility.
+- Review is **never** allowed to change `lookup_count`, `last_seen_at`, highlighting
+  or `status` (SPEC §30); graduation only *suggests* "understood". No review hotkey.
 - Selection is **on-demand** (global hotkey ⌥⌘L / menu item), not auto-detected —
   a documented macOS limitation (see README "Why a hotkey"). Don't "fix" this by
   faking a selection-changed observer.
+- Only English becomes vocabulary (SPEC §31): any language is translated, but
+  `EnglishVocabulary` drops non-Latin-script items in `LookupPipeline` and the prompt
+  asks for English-only vocabulary. No language setting.
 - Original phased order (for reference): `SPEC.md` §28.
 
 ## What the product is
@@ -66,7 +78,7 @@ These are hard rules. Violating them is a correctness failure, not a style choic
 - **Cached content works offline** — repeated lookups display cached translation + analysis and still increment lookup counts without any network call.
 - **Local-only, private.** No accounts, no cloud sync, no telemetry, no uploading reading history. Only the currently-processed text may be sent to the configured provider.
 - **Never fake macOS capabilities.** If Accessibility permission is missing, detect it, surface status in the menu bar, and offer to open System Settings — do not pretend the API works.
-- **Understood vocabulary is never deleted** — it stays in the DB with its history and count, just stops being highlighted.
+- **Understood vocabulary is never deleted** (sole exception: the one-time schema-v4 purge of non-English vocabulary, SPEC §31) — it stays in the DB with its history and count, just stops being highlighted.
 - See SPEC §25 for the MVP exclusion list (no spaced repetition, gamification, browser extension, etc.).
 
 ## Core architecture

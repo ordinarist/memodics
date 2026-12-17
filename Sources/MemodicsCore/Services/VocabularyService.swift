@@ -73,8 +73,17 @@ public final class VocabularyService {
     }
 
     /// Reset an item to the learning state (lets the user undo a mistaken mark).
+    /// A previously understood item re-enters review at box 1, due now.
     public func markLearning(id: Int64) throws {
-        try db.run("UPDATE vocabulary SET status = 'learning' WHERE id = ?", [.int(id)])
+        // Status change and card reset commit together or not at all.
+        try db.transaction {
+            let previous = try get(id: id)?.status
+            try db.run("UPDATE vocabulary SET status = 'learning' WHERE id = ?", [.int(id)])
+            if previous == .understood {
+                try db.run("UPDATE review_card SET box = 1, due_at = ? WHERE vocabulary_id = ?",
+                           [.double(now().timeIntervalSince1970), .int(id)])
+            }
+        }
     }
 
     /// All items, most-looked-up first (dashboard ordering, SPEC §19).
@@ -151,9 +160,9 @@ public final class VocabularyService {
 
     // MARK: - Row mapping
 
-    private static let columns = "id, lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at, cefr"
+    static let columns = "id, lemma, type, meaning, translation, lookup_count, status, first_seen_at, last_seen_at, cefr"
 
-    private static func mapRow(_ r: Row) -> VocabularyItem {
+    static func mapRow(_ r: Row) -> VocabularyItem {
         VocabularyItem(
             id: r.int(0),
             lemma: r.string(1),

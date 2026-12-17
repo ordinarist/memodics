@@ -658,7 +658,7 @@ Do NOT implement:
 - social features;
 - shared vocabulary;
 - multiplayer;
-- spaced repetition;
+- spaced repetition (added post-MVP as Vocabulary Review — see §30);
 - gamification;
 - payment/subscription;
 - web dashboard;
@@ -827,3 +827,162 @@ Build
 ```
 
 The implementation must be tested against actual macOS behavior, not only mocked APIs.
+
+---
+
+# 30. Vocabulary Review (post-MVP)
+
+Spaced review of the user's own `learning` vocabulary, built from the real
+sentences they were reading when they looked each word up. This amends the §25
+exclusion of spaced repetition; **gamification stays excluded** (no streaks,
+points, badges, level-ups or celebration/guilt messaging).
+
+## Schedule (Leitner)
+
+- Five boxes with intervals 1 / 3 / 7 / 16 / 35 days (box 1 → 1 day … box 5 → 35 days).
+- *Remembered* moves a card up one box (due = review day + the new box's interval).
+  *Forgot* returns it to box 1, due the next day, and counts a lapse.
+- Review days roll over at **04:00 local time**: a card due on day D is available
+  from 04:00 on D, so a 23:30 session still counts as the same day.
+- Only cards that are due can be reviewed; there is no reviewing ahead.
+- Only `learning` vocabulary is reviewed. `understood` items are excluded from the
+  queue but their card is kept. Re-marking an understood word as learning resets
+  its card to box 1, due now.
+- A *remembered* answer while already in box 5 is a **graduation**: the card stays
+  in box 5 (due +35 days) and the app **suggests** "Mark as understood". It is never
+  automatic; "Keep reviewing" leaves the card in box 5.
+
+## Cards
+
+- A card shows a real context sentence and its source application whenever the
+  word can be located in it. Contexts rotate across the word's recorded
+  occurrences; a long context is trimmed to the sentence containing the word (about
+  300 characters). If the word has no recorded context, or cannot be located in the
+  one chosen, **no sentence is shown** in any mode (never unrelated text). The
+  reviewed term (or its blank) stands out in the sentence: accent colour, bold, and
+  — when not blanked — underlined on a light accent background.
+- The meaning used is the one from **that sentence's own cached analysis**, falling
+  back to the vocabulary meaning when that is missing or blank. No network call is made.
+- **Boxes 1–2: choice** — pick the meaning among the correct one and three
+  distractors taken from other vocabulary. Picking an option grades automatically;
+  a wrong pick or "Don't know" is *forgot*. Distractors prefer the same vocabulary
+  type, then the nearest CEFR level; all four meanings are distinct. The options are
+  a 2×2 grid of tall numbered tiles (keys 1–4 in reading order); once answered, the
+  correct tile turns green and a wrong pick red.
+- **Boxes 3–5: typing** — a cloze sentence with the word blanked (every occurrence
+  in the excerpt, so the sentence never shows the answer), plus a hint (the meaning
+  and the first letter of each word).
+- **Self-grade fallback** ("Show answer" → Forgot / Remembered) when fewer than
+  three usable distractors exist.
+- **Typed answers** are normalized (case, whitespace, curly quotes, trailing
+  punctuation) and compared with the lemma and every recorded surface form:
+  exact match is *correct*; edit distance 1 for answers of 5+ characters is
+  *almost* (Remembered preselected); anything else is *wrong* (Forgot preselected).
+  The user can override a non-exact grade.
+
+## Sessions and limits
+
+- Queue: due cards (most overdue first), then new words.
+- A word becomes a card when it is **first answered**; quitting before answering
+  costs nothing. A new word's first answer is treated as box 1.
+- New words per day: default 10, configurable 0–50 in Settings, counted per review
+  day. Due cards are never capped. "Learn 10 more new words" on the end screen adds
+  10 beyond the daily limit while eligible words remain. New words are ordered by
+  lookup count, then most recently seen.
+- A card answered *forgot* returns **once** at the end of the same session; the
+  relearn answer is logged but does not change box or due date.
+- A progress line above each card shows its position and the session total
+  ("3 / 12"; the total grows when a forgotten card is re-queued or more words are
+  added), a *Relearn* tag on repeats, a thin progress bar, and the session's
+  remembered / forgot count of **first answers** (relearn repeats are not scored).
+  Added at the user's request (2026-12-16); the end screen still shows no stats.
+- The end screen reads "Done for now" (or "Nothing to review right now" when there
+  was nothing to review) with the next due count, plus "Learn 10 more new words"
+  while eligible words remain; no stats, streaks or celebration.
+- Opening review while the window shows a finished session, or one begun before the
+  current review day, starts a fresh session; an in-progress session from today is
+  just brought to the front.
+- Every answer is persisted immediately (`review_card`, `review_log`), so a session
+  can be abandoned at any time. The log keeps enough detail to switch scheduler later.
+
+## Invariants
+
+- Review **never** changes `lookup_count`, `last_seen_at`, highlighting or
+  `status`. The only exception is the explicit "Mark as understood" action, which
+  uses the existing understood flow. Lookups never change the review schedule.
+- Review makes **no network call** and works fully offline.
+
+## Reminders
+
+A reminder is sent only when **all** hold: reminders are enabled (default on);
+there are cards to review now (due cards plus new words still allowed today);
+the time is within active hours (default 09:00–22:00); fewer than 3 reminders have
+been sent on the current calendar day (the cap resets at midnight, unlike the review
+day, which rolls over at 04:00); at least 3 hours have passed since the previous
+one; the user has not snoozed ("Later" snoozes 1 hour); no review session ended
+within the last hour; and no review session is in progress in the review window (a
+finished screen left open does not count). Evaluation runs about every 15 minutes
+and on wake from sleep.
+
+"Later" means "remind me again in about an hour": once the snooze has elapsed, the
+3-hour gap is waived for that one reminder (every other rule, including the 3-per-day
+cap, still applies); after it is sent the gap applies again.
+
+The native notification reads "Memodics" with the body
+`N cards to review · about M min` (about 20 seconds per card) and the actions
+**Review now** (also a plain click) and **Later**. A new reminder replaces the
+previous one in Notification Center. If notification permission is missing the app
+says so (menu and review window) instead of pretending.
+
+Native notifications are used **only** for review reminders. Lookup status messages
+("No text selected", "Translation failed", "Detection is off", …) always appear in
+the on-screen HUD, which Focus / Do Not Disturb cannot silence.
+
+## Entry points
+
+The reminder notification, the **Review (N)…** item in the menu-bar menu, and the
+same item in the menu shown when the app is re-opened (e.g. from Spotlight). There
+is no review hotkey; ⌥⌘L remains the lookup hotkey.
+
+## Planned (not built)
+
+A small desktop widget showing review counts is planned as future work.
+
+# 31. English-Only Vocabulary
+
+Memodics is a tool for learning English. Any selected language is translated: the
+popup, the lookup history, the sentence cache and offline repeat lookups all work for
+non-English text exactly as for English. Only **English** becomes vocabulary — stored,
+counted, highlighted, listed in the dashboard, used for the level estimate and
+reviewed. Non-English items are dropped before they reach the vocabulary tables.
+
+**Guard rule.** A vocabulary item is English when its lemma contains at least one
+letter and every letter is Latin script; the lookup pipeline requires both the lemma and
+the surface form to pass. The v4 migration checks stored lemmas and stored occurrence
+surface forms. A "letter" is a Unicode scalar whose general
+category is uppercase, lowercase, titlecase or other letter; modifier letters, marks,
+digits, spaces, punctuation and symbols (such as "→") are ignored. Latin-script ranges:
+U+0041–U+005A, U+0061–U+007A, U+00C0–U+024F, U+1E00–U+1EFF and U+FB00–U+FB06. There is
+no statistical language detection.
+
+**Prompt rule.** The provider prompt asks for English-only vocabulary items; the guard
+rule is the safety net when the provider returns others anyway (including from an old
+cached analysis).
+
+**Mixed text** (for example English text with a quoted Japanese phrase) keeps only its
+English items. Japanese (or other non-English) text with English words inside is treated
+as non-English: translated, no vocabulary.
+
+**Migration.** Schema v4 removes the non-English vocabulary already stored, once,
+together with its occurrences, review cards and review logs. It also removes occurrences
+whose surface form is not Latin script (for example a Japanese loanword the model gave
+an English lemma), and any word whose only occurrences were such; words that had no
+occurrences to begin with are kept, and surviving words keep their lookup counts. The
+purge includes non-English items marked understood. This is a one-time exception to §11,
+approved by the user on 2026-12-16, and §31 grants no general permission to delete
+vocabulary. Lookup history and the sentence cache are kept. Before migrating an existing database the app writes an
+automatic backup next to it, named `<database path without extension>-pre-v<target
+version>-backup.sqlite` (for example `memodics-pre-v4-backup.sqlite`); an existing
+backup is never overwritten, and if the backup fails the migration does not run.
+
+There is no language setting.

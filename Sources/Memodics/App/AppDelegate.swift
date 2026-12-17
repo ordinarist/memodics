@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger: Logging = FileLogger(
         fileURL: FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Memodics/memodics.log"))
-    private let notifier: Notifying = UserNotifier(fallback: HUDNotifier())
+    private lazy var notifier = UserNotifier(fallback: HUDNotifier(), logger: logger)
 
     private var environment: AppEnvironment?
     private var selectionManager: SelectionManager!
@@ -23,9 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController!
     private var dashboard: DashboardWindowController?
     private var settingsWindow: SettingsWindowController!
+    private var reviewWindow: ReviewWindowController?
+    private var reminder: ReminderController?
     private let hotKey = HotKeyManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Create the notifier now so its delegate and action category are
+        // registered before any notification (or action click) can arrive.
+        _ = notifier
         // Database / services. If this fails the app still runs (menu bar only).
         do {
             environment = try AppEnvironment(settings: settings)
@@ -57,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.onGrantAccessibility = { [weak self] in self?.accessibility.promptForPermission() }
         menuBar.onOpenDashboard = { [weak self] in self?.openDashboard() }
         menuBar.onOpenSettings = { [weak self] in self?.settingsWindow.show() }
+        menuBar.reviewCount = { [weak self] in self?.pendingReviewCount() }
+        menuBar.onOpenReview = { [weak self] in self?.openReview() }
+        menuBar.notificationsAllowed = { [weak self] in self?.currentNotificationsAllowed() }
+        menuBar.onOpenNotificationSettings = { [weak self] in self?.openNotificationSettings() }
 
         hotKey.onTrigger = { [weak self] in self?.triggerLookup() }
         hotKey.register()
@@ -74,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.logger.info("Secrets loaded (no database; provider not reloaded)")
             }
         }
+
+        startReminders()
 
         // Prompt (non-blocking) so the app appears in the Accessibility list.
         if !accessibility.isTrusted() {
@@ -154,6 +165,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboard = DashboardWindowController(environment: environment)
         }
         dashboard?.show()
+    }
+
+    /// Opens (or re-focuses) the review window. Also the entry point for review notifications.
+    func openReview() {
+        guard let environment else {
+            logger.error("Review unavailable: database not open")
+            notifier.notify(title: "Review unavailable",
+                            body: "The Memodics database could not be opened.")
+            return
+        }
+        if reviewWindow == nil {
+            reviewWindow = ReviewWindowController(
+                environment: environment,
+                settings: settings,
+                notificationsAllowed: { [weak self] in self?.currentNotificationsAllowed() },
+                onOpenNotificationSettings: { [weak self] in self?.openNotificationSettings() },
+                onSessionEnded: { [weak self] in
+                    self?.logger.info("Review session ended")
+                    self?.reminder?.sessionEnded()
+                },
+                logger: logger)
+        }
+        reviewWindow?.show()
+    }
+
+    /// Wires the reminder controller to the notifier actions and starts its schedule.
+    private func startReminders() {
+        let controller = ReminderController(
+            settings: settings,
+            counts: { [weak self] in self?.reviewCounts() },
+            notifier: notifier,
+            // Only a session still in progress counts: a finished screen left open must not
+            // silence reminders.
+            isReviewWindowOpen: { [weak self] in self?.reviewWindow?.isSessionInProgress ?? false },
+            logger: logger)
+        reminder = controller
+        notifier.onReviewNow = { [weak self] in self?.openReview() }
+        notifier.onLater = { [weak self] in self?.reminder?.snooze() }
+        controller.start()
+    }
+
+    /// Review counts for reminders; nil (no reminder) if unavailable or on error.
+    private func reviewCounts() -> ReviewCounts? {
+        guard let environment else { return nil }
+        do {
+            return try environment.review.counts(newPerDay: settings.reviewNewPerDay)
+        } catch {
+            logger.error("Review counts failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Cards waiting for review now (due + today's new allowance); nil if unavailable.
+    private func pendingReviewCount() -> Int? {
+        guard let environment else { return nil }
+        do {
+            return try environment.review.counts(newPerDay: settings.reviewNewPerDay).total
+        } catch {
+            logger.error("Review count failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Current notification authorization (nil = unknown). Kicks off an async re-read
+    /// so a change made in System Settings shows up on the next call.
+    private func currentNotificationsAllowed() -> Bool? {
+        notifier.refreshAuthorizationStatus()
+        return notifier.notificationsAllowed
+    }
+
+    private func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func applyLaunchAtLogin(_ enabled: Bool) {

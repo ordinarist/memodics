@@ -43,8 +43,28 @@ struct SettingsView: View {
                 }
                 .onChange(of: settings.maxCharacters) { _, _ in onProviderChanged() }
             }
+
+            Section("Review") {
+                Stepper(value: $settings.reviewNewPerDay, in: 0...50) {
+                    Text("New words per day: \(settings.reviewNewPerDay)")
+                }
+                Toggle("Remind me to review", isOn: $settings.reviewRemindersEnabled)
+                Stepper(value: $settings.reviewReminderStartHour, in: 0...22) {
+                    Text("Reminders from \(Self.hourLabel(settings.reviewReminderStartHour))")
+                }
+                .disabled(!settings.reviewRemindersEnabled)
+                Stepper(value: $settings.reviewReminderEndHour,
+                        in: (settings.reviewReminderStartHour + 1)...23) {
+                    Text("until \(Self.hourLabel(settings.reviewReminderEndHour))")
+                }
+                .disabled(!settings.reviewRemindersEnabled)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 420)
+        .frame(width: 460, height: 620)
+    }
+
+    private static func hourLabel(_ hour: Int) -> String {
+        String(format: "%02d:00", hour)
     }
 }

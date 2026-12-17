@@ -79,4 +79,12 @@ final class LLMTranslationProviderTests: XCTestCase {
             XCTFail("wrong error type: \(error)")
         }
     }
+
+    func testSystemPromptTranslatesAnyLanguageButExtractsOnlyEnglish() {
+        let prompt = LLMTranslationProvider.makeSystemPrompt(targetLanguage: "Vietnamese", knownLemmas: [])
+        XCTAssertTrue(prompt.contains("The user's text may be in any language. Translate it into Vietnamese."))
+        XCTAssertTrue(prompt.contains("ONLY English words and expressions"))
+        XCTAssertTrue(prompt.contains(#"If the text is not English, return "vocabulary": []."#))
+        XCTAssertFalse(prompt.contains("Translate the user's English text"))
+    }
 }

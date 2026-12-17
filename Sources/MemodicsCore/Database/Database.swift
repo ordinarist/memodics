@@ -44,6 +44,11 @@ public struct Row {
     public func date(_ index: Int32) -> Date {
         Date(timeIntervalSince1970: sqlite3_column_double(stmt, index))
     }
+
+    public func dateOptional(_ index: Int32) -> Date? {
+        if sqlite3_column_type(stmt, index) == SQLITE_NULL { return nil }
+        return date(index)
+    }
 }
 
 /// Thin, thread-safe wrapper over a system SQLite connection.
@@ -54,10 +59,19 @@ public struct Row {
 public final class Database {
 
     /// Bump this and add a migration block whenever the schema changes.
-    public static let currentSchemaVersion: Int32 = 2
+    public static let currentSchemaVersion: Int32 = 4
 
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.memodics.database")
+    /// Set on `queue` so code already running on it (a `transaction` body) runs inline
+    /// instead of re-entering `queue.sync`, which would deadlock.
+    private let queueKey = DispatchSpecificKey<UInt8>()
+
+    /// Where the pre-migration backup of the database at `path` is written:
+    /// `<path without extension>-pre-v<targetVersion>-backup.sqlite`, next to the database.
+    public static func backupPath(forDatabaseAt path: String, targetVersion: Int32) -> String {
+        (path as NSString).deletingPathExtension + "-pre-v\(targetVersion)-backup.sqlite"
+    }
 
     // MARK: - Lifecycle
 
@@ -70,9 +84,10 @@ public final class Database {
             throw DatabaseError.openFailed(msg)
         }
         self.db = handle
+        queue.setSpecific(key: queueKey, value: 1)
         try unsafeExecute("PRAGMA foreign_keys = ON;")
         try unsafeExecute("PRAGMA journal_mode = WAL;")
-        try migrate()
+        try migrate(path: path)
     }
 
     /// Convenience for an ephemeral in-memory database (tests).
@@ -87,14 +102,17 @@ public final class Database {
     // MARK: - Schema version
 
     public var schemaVersion: Int32 {
-        queue.sync {
+        serialized {
             (try? unsafeQueryScalarInt("PRAGMA user_version")).map { Int32($0) } ?? 0
         }
     }
 
-    private func migrate() throws {
-        try queue.sync {
+    private func migrate(path: String) throws {
+        try serialized {
             var version = Int32((try? unsafeQueryScalarInt("PRAGMA user_version")) ?? 0)
+            if version >= 1, version < Database.currentSchemaVersion {
+                try backUpBeforeMigrating(path: path)
+            }
             while version < Database.currentSchemaVersion {
                 let next = version + 1
                 try applyMigration(version: next)
@@ -104,31 +122,82 @@ public final class Database {
         }
     }
 
+    /// Writes a consistent copy of an existing on-disk database next to it before it is
+    /// migrated (`VACUUM INTO`). Never overwrites an existing backup. A failure throws, so
+    /// no migration runs without its safety copy.
+    private func backUpBeforeMigrating(path: String) throws {
+        guard !path.isEmpty, path != ":memory:" else { return }
+        let backup = Database.backupPath(forDatabaseAt: path, targetVersion: Database.currentSchemaVersion)
+        guard !FileManager.default.fileExists(atPath: backup) else { return }
+        let stmt = try unsafePrepare("VACUUM INTO ?", [.text(backup)])
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw DatabaseError.stepFailed(lastErrorMessage(), sql: "VACUUM INTO backup")
+        }
+    }
+
     private func applyMigration(version: Int32) throws {
         switch version {
         case 1:
             try unsafeExecute(Schema.v1)
         case 2:
             try unsafeExecute(Schema.v2)
+        case 3:
+            try unsafeExecute(Schema.v3)
+        case 4:
+            try purgeNonEnglishVocabulary()
         default:
             break
+        }
+    }
+
+    /// v4 is data-only (SPEC §31). In one transaction:
+    /// 1. delete occurrences whose surface form is not Latin script;
+    /// 2. delete vocabulary that had occurrences before step 1 and has none after it
+    ///    (it only ever came from non-English text; rows with no occurrences to begin
+    ///    with are kept);
+    /// 3. delete vocabulary whose lemma is not Latin script.
+    /// Cascades remove occurrences, review cards and review logs; `lookup_count` on
+    /// survivors, lookups and the sentence cache are untouched. Idempotent.
+    private func purgeNonEnglishVocabulary() throws {
+        let occurrences = try query("SELECT id, vocabulary_id, surface_form FROM vocabulary_occurrence") {
+            (id: $0.int(0), vocabularyId: $0.int(1), surface: $0.string(2))
+        }
+        let lemmas = try query("SELECT id, lemma FROM vocabulary") { ($0.int(0), $0.string(1)) }
+        let badOccurrences = occurrences.filter { !EnglishVocabulary.isLatinScript($0.surface) }
+        let withOccurrences = Set(occurrences.map { $0.vocabularyId })
+        let withEnglishOccurrence = Set(
+            occurrences.filter { EnglishVocabulary.isLatinScript($0.surface) }.map { $0.vocabularyId })
+        let onlyNonEnglish = withOccurrences.subtracting(withEnglishOccurrence)
+        let badLemmas = lemmas.filter { !EnglishVocabulary.isLatinScript($0.1) }.map { $0.0 }
+        guard !badOccurrences.isEmpty || !onlyNonEnglish.isEmpty || !badLemmas.isEmpty else { return }
+        try transaction {
+            for occurrence in badOccurrences {
+                try run("DELETE FROM vocabulary_occurrence WHERE id = ?", [.int(occurrence.id)])
+            }
+            for id in onlyNonEnglish.sorted() {
+                try run("DELETE FROM vocabulary WHERE id = ?", [.int(id)])
+            }
+            for id in badLemmas {
+                try run("DELETE FROM vocabulary WHERE id = ?", [.int(id)])
+            }
         }
     }
 
     // MARK: - Public typed API (all serialized)
 
     public func execute(_ sql: String) throws {
-        try queue.sync { try unsafeExecute(sql) }
+        try serialized { try unsafeExecute(sql) }
     }
 
     public func queryScalarInt(_ sql: String) throws -> Int {
-        try queue.sync { try unsafeQueryScalarInt(sql) }
+        try serialized { try unsafeQueryScalarInt(sql) }
     }
 
     /// Run a statement with bound parameters, returning the last inserted rowid.
     @discardableResult
     public func run(_ sql: String, _ params: [SQLValue] = []) throws -> Int64 {
-        try queue.sync {
+        try serialized {
             let stmt = try unsafePrepare(sql, params)
             defer { sqlite3_finalize(stmt) }
             let rc = sqlite3_step(stmt)
@@ -141,7 +210,7 @@ public final class Database {
 
     /// Query rows and map each with `map`.
     public func query<T>(_ sql: String, _ params: [SQLValue] = [], map: (Row) -> T) throws -> [T] {
-        try queue.sync {
+        try serialized {
             let stmt = try unsafePrepare(sql, params)
             defer { sqlite3_finalize(stmt) }
             var results: [T] = []
@@ -154,6 +223,34 @@ public final class Database {
 
     public func tableNames() throws -> [String] {
         try query("SELECT name FROM sqlite_master WHERE type='table'") { $0.string(0) }
+    }
+
+    /// Runs `body` as one atomic unit: BEGIN, body, COMMIT; on any error ROLLBACK and rethrow.
+    ///
+    /// The connection's queue is held for the whole unit, so writes from other threads (e.g.
+    /// the lookup pipeline) wait until it finishes instead of landing inside it and being
+    /// rolled back with it. Database calls made inside `body` run inline on the held queue.
+    /// Not reentrant: calling `transaction` inside `body` fails at BEGIN.
+    ///
+    /// `throws` rather than `rethrows`: BEGIN and COMMIT can fail on their own.
+    public func transaction<T>(_ body: () throws -> T) throws -> T {
+        try serialized {
+            try unsafeExecute("BEGIN;")
+            do {
+                let result = try body()
+                try unsafeExecute("COMMIT;")
+                return result
+            } catch {
+                try? unsafeExecute("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    /// Runs `work` on the connection's queue, or inline when already on it.
+    private func serialized<T>(_ work: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil { return try work() }
+        return try queue.sync(execute: work)
     }
 
     // MARK: - Unsafe internals (must run on `queue`)

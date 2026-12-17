@@ -9,7 +9,7 @@ Status legend:
 - **BLOCKED** — constrained by a genuine macOS limitation; the supported fallback used
   is documented.
 
-Automated suite: **59 tests, 0 failures** (`swift test`). Build: clean, zero warnings
+Automated suite: **216 tests, 0 failures** (`swift test`). Build: clean, zero warnings
 (`swift build`). App launches as an accessory process and as a signed `.app` bundle
 without crashing.
 
@@ -106,6 +106,40 @@ Real-clipboard round-trip of all item types is implemented in `NSPasteboardAdapt
 
 ---
 
+## Vocabulary Review (SPEC §30)
+
+Core rules are covered by automated tests. The two app-level rows (native
+notification, review window) are implemented but not yet click-tested; the manual
+steps are listed under *Interactive verification steps → Vocabulary Review* below.
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Schedule intervals (1/3/7/16/35) and 04:00 rollover | PASS | `LeitnerScheduleTests`. |
+| Answers never touch lookup count / last seen / status | PASS | `ReviewServiceTests`. |
+| Meaning is the one from the shown sentence | PASS | `ReviewContextTests`. |
+| Card modes per box and self-grade fallback | PASS | `ReviewCardBuilderTests`. |
+| Typed answers (exact, almost, wrong) | PASS | `AnswerCheckerTests`. |
+| Relearn once, learn-more, new-card limit | PASS | `ReviewSessionTests`, `ReviewEngineTests`. |
+| Progress line: position, growing total, first-answer score | PASS | `ReviewSessionTests` (`testProgress…`). |
+| Reminder rules (cap, gap, hours, snooze, quiet after session) | PASS | `ReminderPolicyTests`. |
+| Notification banner + Review now / Later actions; lookup status stays in the HUD | READY | Manual check pending (steps 10–12 and 17 below). Needs the app installed in an Applications folder. |
+| Review window flows (choice, typing, graduation, end screen, fresh session) | READY | Manual check pending (steps 13–16 and 18 below). |
+
+---
+
+## English-Only Vocabulary (SPEC §31)
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Non-English selection is translated, no vocabulary stored | PASS | `LookupPipelineTests`. |
+| Mixed text keeps English items only | PASS | `LookupPipelineTests`, `EnglishVocabularyTests`. |
+| Cached non-English analysis is ignored | PASS | `LookupPipelineTests`. |
+| Prompt asks for English-only vocabulary | PASS | `LLMTranslationProviderTests`. |
+| Existing non-English words, their non-English occurrences, and words that only came from them purged once, backup first | PASS | `DatabaseTests`. |
+| Japanese selection in a real app shows translation only | READY | Manual check pending (step 19 below). |
+
+---
+
 ## Interactive verification steps (to move READY → confirmed)
 
 1. `./scripts/build-app.sh release` then `open build/Memodics.app`.
@@ -118,3 +152,67 @@ Real-clipboard round-trip of all item types is implemented in `NSPasteboardAdapt
 8. Quit and relaunch → verify vocabulary, counts, cache, history all remain.
 9. Test clipboard fallback in an app without AX text (copy a value, confirm your
    clipboard is unchanged after a lookup).
+
+### Vocabulary Review (SPEC §30)
+
+Prerequisites: install the app in `/Applications` (a launch from `/tmp` or `build/`
+cannot post notifications), allow notifications for Memodics, and have at least one
+due card or unreviewed learning word. Log: `~/Library/Logs/Memodics/memodics.log`.
+In the Terminal used for these steps define
+`DB="$HOME/Library/Application Support/Memodics/memodics.sqlite"` (the path has a
+space, so always write `"$DB"` in quotes).
+
+10. Reminder banner: `defaults write com.memodics.app reviewReminderStartHour -int 0`,
+    same for `reviewReminderEndHour -int 23`, `defaults delete com.memodics.app reviewReminderState`,
+    then relaunch. Within ~60 s the log shows `Reminders: sent "N cards to review · about M min"`
+    and a banner "Memodics — N cards to review · about M min" appears with **Review now** / **Later**.
+11. Review now: click **Review now** (and, on a fresh banner, the banner body). The log shows
+    `action REVIEW_NOW` (or the default action) and the review window opens. Clicking the
+    banner does not additionally pop the menu-bar menu.
+12. Later: on a fresh banner click **Later**. The log shows `action LATER` then
+    `Reminders: snoozed until …`; evaluations in the next hour log `Reminders: not due`.
+    About an hour later (at the first 15-minute evaluation after the snooze ends) a new
+    reminder is sent even though fewer than 3 h passed since the previous one, unless 3 were
+    already sent today. Notification Center then holds a single Memodics reminder (each new
+    one replaces the previous). (The reminder state is a binary blob in UserDefaults — verify
+    via the log, not `defaults read`.)
+13. Menu entry and choice cards: save `sqlite3 "$DB" "SELECT id, lemma, lookup_count, last_seen_at, status FROM vocabulary" > /tmp/vocab-before.txt`.
+    The menu-bar menu shows **Review (N)…** (**Review…** at 0), and re-opening the app
+    (`open -a Memodics` / Spotlight) shows the same item. Open Review and answer at least one
+    card: the four options form a 2×2 grid; press **1–4** (or click a tile), the right
+    tile turns green with a check (a wrong pick turns red with a cross), Return
+    advances, **Don't know** reveals the answer, Esc closes. The reviewed word is
+    highlighted in the sentence (accent colour, underlined). Above the card,
+    "position / total" and the ✓ / ✗ count update after each answer; a forgotten card
+    adds one to the total and comes back tagged *Relearn*, without changing the count.
+    Cards exist only for answered words, so list them now: `sqlite3 "$DB" "SELECT vocabulary_id FROM review_card"`; use one of
+    these ids as `<id>` in steps 14 and 16.
+14. Typing cards: `sqlite3 "$DB" "UPDATE review_card SET box=3, due_at=0 WHERE vocabulary_id=<id>"`,
+    reopen Review. The exact word is accepted; a synonym shows the answer with **Forgot**
+    preselected; a one-letter typo on a word of 5+ letters shows "Almost" with **Remembered**
+    preselected.
+15. Relearn and end screen: a forgotten card reappears once at the end. The last screen reads
+    "Done for now" with the next due count (or "Nothing to review right now"), plus
+    **Learn 10 more new words** while eligible words remain.
+16. Graduation and invariants: `sqlite3 "$DB" "UPDATE review_card SET box=5, due_at=0 WHERE vocabulary_id=<id>"`,
+    answer correctly. The prompt "Mark as understood?" appears; Return = **Keep reviewing**
+    (card stays in box 5); **Mark as understood** sets the word's status to `understood`.
+    Re-run the first query into `/tmp/vocab-after.txt` and `diff` against the before file: only
+    words you explicitly marked understood differ (lookup counts and last-seen are untouched).
+17. Lookup status in the HUD: with nothing selected press **⌥⌘L**. "No text selected" appears
+    in the on-screen HUD panel near the menu bar, not as a notification banner, and nothing is
+    added to Notification Center (also with a Focus mode on).
+18. Finished window left open: reach "Done for now", then switch to another app without
+    closing the window. The log shows `Review session ended` once (closing the window
+    afterwards does not log it again). Choosing **Review (N)…** brings the window back with a
+    fresh session, not the old end screen. With cards waiting, reminders resume after the
+    1-hour quiet period even though the finished window is still open (the log shows
+    `windowOpen=false`).
+
+Clean up afterwards (`defaults delete` takes one key per call) with
+`for k in reviewReminderStartHour reviewReminderEndHour reviewReminderState; do defaults delete com.memodics.app $k; done`.
+
+### English-Only Vocabulary (SPEC §31)
+
+19. Select Japanese text in Slack or Chrome and press **⌥⌘L**. The popup shows a Vietnamese
+    translation with no vocabulary list, and the Dashboard gains no new word.

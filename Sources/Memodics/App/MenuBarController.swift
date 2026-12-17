@@ -16,6 +16,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onOpenSettings: (() -> Void)?
     var onToggleDetection: (() -> Void)?
     var onGrantAccessibility: (() -> Void)?
+    var reviewCount: (() -> Int?)?
+    var onOpenReview: (() -> Void)?
+    var notificationsAllowed: (() -> Bool?)?
+    var onOpenNotificationSettings: (() -> Void)?
 
     init(settings: SettingsStore, accessibility: AccessibilityManager) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -81,6 +85,24 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let pending = reviewCount?() ?? 0
+        let review = NSMenuItem(title: pending > 0 ? "Review (\(pending))…" : "Review…",
+                                action: #selector(openReview), keyEquivalent: "")
+        review.target = self
+        menu.addItem(review)
+
+        if notificationsAllowed?() == false {
+            let off = NSMenuItem(title: "Review Reminders: Notifications Off", action: nil, keyEquivalent: "")
+            off.isEnabled = false
+            menu.addItem(off)
+            let open = NSMenuItem(title: "Open Notification Settings…",
+                                  action: #selector(openNotificationSettings), keyEquivalent: "")
+            open.target = self
+            menu.addItem(open)
+        }
+
+        menu.addItem(.separator())
+
         let detection = NSMenuItem(title: "Enable Detection",
                                    action: #selector(toggleDetection), keyEquivalent: "")
         detection.target = self
@@ -124,6 +146,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func toggleDetection() { onToggleDetection?() }
     @objc private func grantAccessibility() { onGrantAccessibility?() }
     @objc private func openDashboard() { onOpenDashboard?() }
+    @objc private func openReview() { onOpenReview?() }
+    @objc private func openNotificationSettings() { onOpenNotificationSettings?() }
     @objc private func openSettings() { onOpenSettings?() }
     @objc private func quit() { NSApp.terminate(nil) }
 }
